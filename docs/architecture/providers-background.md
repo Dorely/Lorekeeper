@@ -83,7 +83,7 @@ remains the stable selectable model identity. Account-backed rows resolve by
 from token shape. Manual/API-key connection groups continue using
 `CredentialSourceId` and provider-owned keys.
 
-`OpenAiAccountModelCatalog` is the versioned metadata authority for bundled
+`OpenAiAccountModelCatalog` is the versioned fallback metadata for bundled
 account models. Schema version 3 was validated on 2026-09-29 against the
 [official Codex model catalog](https://learn.chatgpt.com/docs/models) and contains
 `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`,
@@ -92,9 +92,12 @@ GPT-6.1 Sol/Medium, Astra/Medium,
 GPT-6 Sol/Medium, GPT-6 Luna/Medium, GPT-5.6 Sol/Low, Terra/Medium,
 and GPT-5.6 Luna/Medium;
 each permits Low, Medium, High, Extra high, and Maximum and declares text plus
-image input. Catalog rows retain nullable explicit effort and input-budget
-overrides; runtime resolution supplies catalog defaults only when an override is
-absent. Unsupported saved effort values fail closed.
+image input with a 272,000-token usable input budget. Catalog rows retain
+nullable explicit effort and input-budget overrides. Runtime resolution applies
+an explicit override first, then the metadata the account reported at its last
+successful refresh, then the catalog value for anything the account did not
+report or before the first refresh. Saving an effort the resolved model does not
+support is rejected with the supported options named.
 
 ChatGPT plans do not all offer the same models (Go, for example, omits Sol), so
 the static-only account catalog adopted on 2026-09-16 is superseded by
@@ -105,11 +108,22 @@ ChatGPT plan account reads `GET https://api.openai.com/v1/models` with its beare
 token, keeping OpenAI's order as priority. Only entries marked `list` are kept,
 and failures surface as sanitized messages.
 `OpenAiAccountModelCatalogService.RefreshAvailabilityAsync` then reconciles:
-catalog and account-discovered rows the account lists become `Available`, those
-it omits become `Unavailable`, and listed models outside the catalog become
-read-only `AccountDiscovered` rows whose efforts, capabilities, and usable input
-budget (context window × effective percent) come from the account. A failed
-refresh keeps the last-known availability and records the error on the account.
+catalog and account-discovered rows the account lists become `Available` and
+store the account-reported efforts, default effort, capabilities, priority, and
+usable input budget (context window × effective percent, 95% when unreported),
+those it omits become `Unavailable` and keep their last-reported metadata, and
+listed models outside the catalog become read-only `AccountDiscovered` rows.
+Catalog rows keep their curated display names. A saved effort the account no
+longer offers is cleared to the account default. A failed refresh keeps the
+last-known availability and metadata and records the error on the account.
+Each account holds one account-listed row per model: when the catalog adopts a
+model the account already listed, `EnsureCatalogAsync` promotes that
+`AccountDiscovered` row in place so its id, overrides, and conversation
+selections carry forward; any further duplicate becomes a manual row and hands
+its default to the kept row. A model that leaves the catalog stays an
+`AccountDiscovered` row when the account has reported its metadata, and
+otherwise becomes a manual row. Provider-name collisions receive a numbered
+suffix instead of failing.
 Rows that were never checked stay `Unknown` and usable. Readiness treats
 `Unavailable` as not ready, so model pickers hide those rows, and the Codex chat
 and vision transports map the backend's not-on-this-plan rejection to an
@@ -145,12 +159,13 @@ error; it is never replaced with another model.
 
 Each chat model row carries an optional `MaxInputTokens` advisory input-context
 override used only for assistant context compaction decisions and panel token
-projection; it never changes the wire request. Bundled account models resolve an
-absent override to the catalog's 272,000-token usable input budget. Account
-model-list discovery does not supply a competing advertised-context value. Other
-connections resolve an absent row value through `ChatTokens:ModelMaxInputTokens`, then
-`ChatTokens:DefaultMaxInputTokens`; their interactive discovery picker may still
-prefill the editable row value. The resolved budget and catalog metadata are
+projection; it never changes the wire request. Account-listed models resolve an
+absent override to the account-reported usable input budget, then, for catalog
+rows, the catalog's 272,000 tokens. Other connections, and account models whose
+budget is still unknown, resolve an absent row value through
+`ChatTokens:ModelMaxInputTokens` (empty by default, for deployment overrides),
+then `ChatTokens:DefaultMaxInputTokens`; their interactive discovery picker may
+still prefill the editable row value. The resolved budget and catalog metadata are
 captured in each turn's model snapshot so a running turn remains stable if
 Settings changes. Unknown manual models retain the general 200,000-token fallback
 unless a row or deployment override supplies a different value.
@@ -205,9 +220,10 @@ rows can also override `MaxTokensField` (hidden for native transports).
 Unset output limits and reasoning effort are omitted for all OpenAI-compatible
 connections; no sampling settings are added automatically. Presets leave output
 limits blank. Saved numeric limits and reasoning choices remain explicit overrides;
-clearing them restores provider defaults. Codex retains its catalog reasoning
-defaults. Readiness probes use the configured client, including explicit overrides,
-and reject empty or output-truncated answers.
+clearing them restores provider defaults. OpenAI account models fall back to
+their account-reported, then catalog, reasoning defaults. Readiness probes use
+the configured client, including explicit overrides, and reject empty or
+output-truncated answers.
 OpenAI-compatible chat requests share a pooled transport with
 `Agents:ChatRequestTimeoutSeconds` (600 seconds by default). Codex requests use
 the configured Codex timeout.
@@ -754,7 +770,7 @@ atomic artifact semantics are detailed in [Press production](press-production.md
 
 | File or family | Architectural role |
 |---|---|
-| [`Lorekeeper/Llm/LlmProviderCatalog.cs`](../../Lorekeeper/Llm/LlmProviderCatalog.cs), [`OpenAiAccountModelCatalog.cs`](../../Lorekeeper/Llm/OpenAiAccountModelCatalog.cs), [`OpenAiAccountModelCatalogService.cs`](../../Lorekeeper/Llm/OpenAiAccountModelCatalogService.cs), [`IOpenAiAccountModelDiscovery.cs`](../../Lorekeeper/Llm/IOpenAiAccountModelDiscovery.cs), [`OpenAiAccountModelDiscovery.cs`](../../Lorekeeper/Llm/OpenAiAccountModelDiscovery.cs), [`ModelCatalogService.cs`](../../Lorekeeper/Llm/ModelCatalogService.cs), [`LlmProviderService.cs`](../../Lorekeeper/Llm/LlmProviderService.cs), and [`LlmConnectionResolver.cs`](../../Lorekeeper/Llm/LlmConnectionResolver.cs) | Generic provider presets/discovery, the static account catalog, account model-list transport, persisted connection/model ownership, working-default resolution, and shared credential lookup. Generic discovery rejects account-backed rows; account refresh uses the dedicated discovery transport. |
+| [`Lorekeeper/Llm/LlmProviderCatalog.cs`](../../Lorekeeper/Llm/LlmProviderCatalog.cs), [`OpenAiAccountModelCatalog.cs`](../../Lorekeeper/Llm/OpenAiAccountModelCatalog.cs), [`OpenAiAccountModelCatalogService.cs`](../../Lorekeeper/Llm/OpenAiAccountModelCatalogService.cs), [`IOpenAiAccountModelDiscovery.cs`](../../Lorekeeper/Llm/IOpenAiAccountModelDiscovery.cs), [`OpenAiAccountModelDiscovery.cs`](../../Lorekeeper/Llm/OpenAiAccountModelDiscovery.cs), [`ModelCatalogService.cs`](../../Lorekeeper/Llm/ModelCatalogService.cs), [`LlmProviderService.cs`](../../Lorekeeper/Llm/LlmProviderService.cs), and [`LlmConnectionResolver.cs`](../../Lorekeeper/Llm/LlmConnectionResolver.cs) | Generic provider presets/discovery, the bundled fallback account catalog, account model-list transport and reconciliation, persisted connection/model ownership, working-default resolution, and shared credential lookup. Generic discovery rejects account-backed rows; account refresh uses the dedicated discovery transport. |
 | [`Lorekeeper/Llm/ChatClientFactory.cs`](../../Lorekeeper/Llm/ChatClientFactory.cs), [`ResponsesChatClient.cs`](../../Lorekeeper/Llm/ResponsesChatClient.cs), [`ResponsesTransportProfile.cs`](../../Lorekeeper/Llm/ResponsesTransportProfile.cs), and [`VisionModelClientFactory.cs`](../../Lorekeeper/Llm/VisionModelClientFactory.cs) | Provider-neutral chat/vision construction, API-key/account Responses transport profiles, shared Responses serialization and account-only hosted web search ([`ResponsesChatClient.WebSearch.cs`](../../Lorekeeper/Llm/ResponsesChatClient.WebSearch.cs)), image payload compaction ([`ModelImagePayloadChatClient.cs`](../../Lorekeeper/Llm/ModelImagePayloadChatClient.cs)), verification probes, timeouts, and normalized failures. |
 | [`Lorekeeper/Llm/AnthropicChatClient.cs`](../../Lorekeeper/Llm/AnthropicChatClient.cs), [`ProviderChatProtocol.cs`](../../Lorekeeper/Llm/ProviderChatProtocol.cs), [`NativeChatUsage.cs`](../../Lorekeeper/Llm/NativeChatUsage.cs), and [`ChatHttpRequests.cs`](../../Lorekeeper/Llm/ChatHttpRequests.cs) | Native Claude Messages, official endpoint/model transport selection, normalized cache usage, and bounded native HTTP recovery. |
 | [`Lorekeeper/Llm/WireCompat/`](../../Lorekeeper/Llm/WireCompat/) and [`OpenAICompatEnvelopeHandler.cs`](../../Lorekeeper/Llm/OpenAICompatEnvelopeHandler.cs) | Endpoint-host compatibility classification plus narrowly scoped max-token and response-envelope adaptations. |

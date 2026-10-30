@@ -1,6 +1,7 @@
 using Lorekeeper.Authorization;
 using Lorekeeper.Models;
 using Lorekeeper.Persistence;
+using Lorekeeper.Persistence.Repositories;
 
 namespace Lorekeeper.Llm;
 
@@ -28,44 +29,47 @@ public sealed class OpenAiAccountModelCatalogService(
         var hasGlobalDefault = all.Any(provider => provider.IsDefault);
         var endpoint = CodexProvider.ResponsesEndpointFor(account.Kind);
 
+        // A model that left the catalog stays account-listed when the account has
+        // reported its metadata; otherwise it keeps its settings as a manual row.
         foreach (var obsoleteCatalogRow in accountModels.Where(provider =>
                      provider.ModelOrigin == LlmModelOrigin.BundledCatalog
                      && OpenAiAccountModelCatalog.Find(provider.ModelId) is null))
         {
-            obsoleteCatalogRow.ModelOrigin = LlmModelOrigin.Manual;
+            obsoleteCatalogRow.ModelOrigin = OpenAiAccountModelCatalog.ReadDiscoveredMetadata(obsoleteCatalogRow) is null
+                ? LlmModelOrigin.Manual
+                : LlmModelOrigin.AccountDiscovered;
             obsoleteCatalogRow.UpdatedAt = DateTime.UtcNow;
             providers.Update(obsoleteCatalogRow);
         }
 
         foreach (var entry in OpenAiAccountModelCatalog.Entries)
         {
-            var matches = accountModels
-                .Where(provider => provider.ModelOrigin == LlmModelOrigin.BundledCatalog
+            // One account-listed row per catalog model. A row the account listed
+            // before the catalog adopted the model is promoted in place, so its
+            // id, settings, and conversation selections carry forward.
+            var sameModel = accountModels
+                .Where(provider => IsAccountListed(provider)
                     && string.Equals(provider.ModelId, entry.ModelId, StringComparison.Ordinal))
+                .OrderByDescending(provider => provider.ModelOrigin == LlmModelOrigin.BundledCatalog)
+                .ThenBy(provider => provider.Id)
                 .ToList();
-            if (matches.Count > 1)
-                throw new InvalidOperationException($"The OpenAI account contains duplicate catalog rows for {entry.ModelId}.");
-
-            if (matches.SingleOrDefault() is { } existing)
+            if (sameModel.FirstOrDefault() is { } existing)
             {
+                existing.ModelOrigin = LlmModelOrigin.BundledCatalog;
                 existing.DisplayName = entry.DisplayName;
                 existing.EndpointUrl = endpoint;
                 existing.AuthType = AuthType.OAuth;
                 existing.ApiKey = null;
                 existing.UpdatedAt = DateTime.UtcNow;
                 providers.Update(existing);
+                foreach (var duplicate in sameModel.Skip(1))
+                    KeepDuplicateAsManual(providers, existing, duplicate);
                 continue;
             }
 
-            var providerName = OpenAiAccountModelCatalog.ProviderName(accountId, entry.ModelId);
-            if (all.Any(provider => string.Equals(provider.Name, providerName, StringComparison.Ordinal)))
-                providerName += $"-catalog-v{OpenAiAccountModelCatalog.SchemaVersion}";
-            if (all.Any(provider => string.Equals(provider.Name, providerName, StringComparison.Ordinal)))
-                throw new InvalidOperationException($"A saved provider name conflicts with the catalog row for {entry.ModelId}.");
-
             var model = new LlmProvider
             {
-                Name = providerName,
+                Name = UniqueProviderName(all, OpenAiAccountModelCatalog.ProviderName(accountId, entry.ModelId), $"catalog-v{OpenAiAccountModelCatalog.SchemaVersion}"),
                 DisplayName = entry.DisplayName,
                 EndpointUrl = endpoint,
                 ModelId = entry.ModelId,
@@ -143,11 +147,21 @@ public sealed class OpenAiAccountModelCatalogService(
         {
             if (bySlug.TryGetValue(row.ModelId, out var listed))
             {
+                // The account's report is authoritative for every listed row; the
+                // catalog only fills what the account leaves out.
                 row.AccountAvailability = LlmAccountModelAvailability.Available;
+                row.AccountModelMetadataJson = OpenAiAccountModelCatalog.SerializeDiscoveredMetadata(ToMetadata(listed));
                 if (row.ModelOrigin == LlmModelOrigin.AccountDiscovered)
-                {
                     row.DisplayName = listed.DisplayName;
-                    row.AccountModelMetadataJson = OpenAiAccountModelCatalog.SerializeDiscoveredMetadata(ToMetadata(listed));
+                if (row.ReasoningEffort is { } effort
+                    && listed.SupportedEfforts.Count > 0
+                    && !listed.SupportedEfforts.Contains(effort))
+                {
+                    logger.LogInformation(
+                        "Cleared {Effort} thinking effort on OpenAI account model {ModelId}: the account no longer offers it.",
+                        effort,
+                        row.ModelId);
+                    row.ReasoningEffort = null;
                 }
             }
             else
@@ -162,24 +176,12 @@ public sealed class OpenAiAccountModelCatalogService(
 
         foreach (var listed in bySlug.Values.OrderBy(model => model.Priority))
         {
-            if (OpenAiAccountModelCatalog.Find(listed.Slug) is not null
-                || accountModels.Any(row => string.Equals(row.ModelId, listed.Slug, StringComparison.Ordinal)))
-            {
+            if (accountModels.Any(row => string.Equals(row.ModelId, listed.Slug, StringComparison.Ordinal)))
                 continue;
-            }
-
-            var providerName = OpenAiAccountModelCatalog.ProviderName(accountId, listed.Slug);
-            if (all.Any(provider => string.Equals(provider.Name, providerName, StringComparison.Ordinal)))
-                providerName += "-discovered";
-            if (all.Any(provider => string.Equals(provider.Name, providerName, StringComparison.Ordinal)))
-            {
-                logger.LogWarning("Skipped discovered OpenAI account model {ModelId}: provider name conflict.", listed.Slug);
-                continue;
-            }
 
             var model = new LlmProvider
             {
-                Name = providerName,
+                Name = UniqueProviderName(all, OpenAiAccountModelCatalog.ProviderName(accountId, listed.Slug), "discovered"),
                 DisplayName = listed.DisplayName,
                 EndpointUrl = CodexProvider.ResponsesEndpointFor(account.Kind),
                 ModelId = listed.Slug,
@@ -264,6 +266,35 @@ public sealed class OpenAiAccountModelCatalogService(
 
     private static bool IsAccountListed(LlmProvider provider) =>
         OpenAiAccountModelCatalog.IsAccountListed(provider);
+
+    private static string UniqueProviderName(IReadOnlyCollection<LlmProvider> all, string baseName, string suffix)
+    {
+        var name = baseName;
+        for (var attempt = 1; all.Any(provider => string.Equals(provider.Name, name, StringComparison.Ordinal)); attempt++)
+            name = attempt == 1 ? $"{baseName}-{suffix}" : $"{baseName}-{suffix}-{attempt}";
+        return name;
+    }
+
+    /// <summary>
+    /// Retires an extra account-listed row for a catalog model without losing
+    /// its saved settings: it becomes a manual row, and the kept row inherits
+    /// the default when the duplicate held it.
+    /// </summary>
+    private static void KeepDuplicateAsManual(ILlmProviderRepository providers, LlmProvider kept, LlmProvider duplicate)
+    {
+        if (duplicate.IsDefault)
+        {
+            duplicate.IsDefault = false;
+            kept.IsDefault = true;
+        }
+
+        duplicate.ModelOrigin = LlmModelOrigin.Manual;
+        duplicate.AccountAvailability = LlmAccountModelAvailability.Unknown;
+        duplicate.AccountAvailabilityCheckedAt = null;
+        duplicate.AccountModelMetadataJson = null;
+        duplicate.UpdatedAt = DateTime.UtcNow;
+        providers.Update(duplicate);
+    }
 
     private static OpenAiAccountDiscoveredModelMetadata ToMetadata(DiscoveredAccountModel model) =>
         new(

@@ -1432,25 +1432,14 @@
 
     private RenderFragment RenderMaxTokenControls(LlmProvider model) => __builder =>
     {
-        var accountDefaultBudget = model.ModelOrigin == LlmModelOrigin.AccountDiscovered
-            ? model.ResolvedMetadata?.UsableInputBudgetTokens
-            : null;
-        var inputPlaceholder = model.ModelOrigin switch
-        {
-            LlmModelOrigin.BundledCatalog => "Catalog default (272,000)",
-            LlmModelOrigin.AccountDiscovered => accountDefaultBudget is { } budget
-                ? $"Account default ({budget:N0})"
-                : "Account default",
-            _ => "Auto (model/default)",
-        };
-        var inputNote = model.ModelOrigin switch
-        {
-            LlmModelOrigin.BundledCatalog => "Blank uses the catalog's 272,000-token usable input budget.",
-            LlmModelOrigin.AccountDiscovered => accountDefaultBudget is { } budget
-                ? $"Blank uses the account's {budget:N0}-token usable input budget."
-                : "Blank uses the account-reported usable input budget.",
-            _ => "Advisory context budget used to decide when assistant tool results are compacted. Blank uses a configured per-model value when available, then the general default.",
-        };
+        var defaultBudget = OpenAiAccountModelCatalog.DefaultInputBudget(model);
+        var defaultSource = OpenAiAccountModelCatalog.HasAccountMetadata(model) ? "Account" : "Catalog";
+        var inputPlaceholder = defaultBudget is { } budget
+            ? $"{defaultSource} default ({budget:N0})"
+            : "Auto (model/default)";
+        var inputNote = defaultBudget is { } listedBudget
+            ? $"Blank uses the {defaultSource.ToLowerInvariant()}'s {listedBudget:N0}-token usable input budget."
+            : "Advisory context budget used to decide when assistant tool results are compacted. Blank uses a configured per-model value when available, then the general default.";
 
         <label>
             <span>Max output tokens</span>
@@ -1563,7 +1552,12 @@
         }
 
         if (provider.ModelOrigin == LlmModelOrigin.BundledCatalog)
-            return $"Bundled catalog v{OpenAiAccountModelCatalog.SchemaVersion}; usable input budget {provider.EffectiveMaxInputTokens:N0} tokens.";
+        {
+            var source = OpenAiAccountModelCatalog.HasAccountMetadata(provider)
+                ? "Bundled catalog, checked against your ChatGPT account"
+                : $"Bundled catalog v{OpenAiAccountModelCatalog.SchemaVersion}";
+            return $"{source}; usable input budget {provider.EffectiveMaxInputTokens:N0} tokens.";
+        }
 
         if (!string.IsNullOrWhiteSpace(provider.LastChatTestError) && !IsChatReady(provider))
             return $"Chat: {provider.LastChatTestError}";
@@ -1587,20 +1581,13 @@
 
     private static string ReasoningDefaultLabel(LlmProvider provider)
     {
-        if (provider.ModelOrigin == LlmModelOrigin.AccountDiscovered)
-        {
-            var defaultEffort = OpenAiAccountModelCatalog.ReadDiscoveredMetadata(provider)?.DefaultEffort;
-            return defaultEffort is { } effort
-                ? $"Account default ({ReasoningLabel(effort)})"
-                : "Account default";
-        }
+        if (!IsAccountListed(provider))
+            return "Provider default";
 
-        var entry = provider.ModelOrigin == LlmModelOrigin.BundledCatalog
-            ? OpenAiAccountModelCatalog.Find(provider.ModelId)
-            : null;
-        return entry is null
-            ? "Provider default"
-            : $"Catalog default ({ReasoningLabel(entry.DefaultEffort)})";
+        var source = OpenAiAccountModelCatalog.HasAccountMetadata(provider) ? "Account" : "Catalog";
+        return OpenAiAccountModelCatalog.DefaultEffort(provider) is { } effort
+            ? $"{source} default ({ReasoningLabel(effort)})"
+            : $"{source} default";
     }
 
     private static string OriginLabel(LlmProvider provider) => provider.ModelOrigin switch

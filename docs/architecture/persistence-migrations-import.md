@@ -665,7 +665,7 @@ physical jobs are not recovered into the current scoped render queue.
 | `Lorekeeper.Tests/ProjectExportCompatibilityTests.cs` / `ProjectImportJobIntegrationTests.cs` | v26 export/import preservation, warnings, remapping, rollback, and legacy adapters. |
 | `Lorekeeper.Tests/LorekeeperPressMigrationTests.cs` | Installed-schema Press/Core projection, migration preservation, recovery, and byte/hash invariants. |
 | `Lorekeeper.Tests/ScopedPublicationRenderingMigrationTests.cs` | Combined-physical legacy classification, artifact byte/hash preservation, and unaffected Digital PDF Book-link migration. |
-| `Lorekeeper/Models/OpenAiAccount.cs`, `OAuthToken.cs`, `LlmProvider.cs`, `SearchProvider.cs`, `Lorekeeper/Llm/OpenAiAccountModelCatalog.cs` | Credential/configuration persistence and the versioned account-model authority; OpenAI tokens are account-owned, while API/search secrets remain in their owning provider rows. |
+| `Lorekeeper/Models/OpenAiAccount.cs`, `OAuthToken.cs`, `LlmProvider.cs`, `SearchProvider.cs`, `Lorekeeper/Llm/OpenAiAccountModelCatalog.cs` | Credential/configuration persistence and the versioned fallback account-model catalog; OpenAI tokens are account-owned, while API/search secrets remain in their owning provider rows. |
 | `.gitignore` | Ignored local databases, migration backups, verification databases, temporary output, and repository-root publish artifacts. |
 
 ## Related chapters
