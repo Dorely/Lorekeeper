@@ -1,3 +1,4 @@
+@using Lorekeeper.Context
 @using Lorekeeper.ChatTurns
 @using Lorekeeper.Components.Chat
 @using Lorekeeper.Models
@@ -17,6 +18,7 @@
              ProjectId="@ProjectId"
              Surface="ChatTurnSurface.Outline"
              TokenText="@_conversationTokens.Text(ConversationTokenUnitLabel, ConversationTokenLimit)"
+             LoadContext="InspectContextAsync"
              TokenTitle="@_conversationTokens.Title(ConversationTokenTitleLabel, ConversationTokenLimit, ActiveModelId)"
              ShowTokenResetSuggestion="@_conversationTokens.ShouldSuggestReset(ConversationTokenLimit)"
              Loading="@_loading"
@@ -82,7 +84,7 @@
     private Guid? _listeningTurnId;
     private Guid? _loadedProjectId;
     private string? _pendingUserText;
-    private string _systemPrompt = string.Empty;
+    private ContextAssembly? _context;
     private ChatTranscriptTokenCount _conversationTokens = ChatTranscriptTokenCount.Empty;
     private readonly ChatTurnUpdateBatch _turnUpdates = new();
     private ChatProviderAvailability? _chatAvailability;
@@ -115,7 +117,7 @@
         try
         {
             _conversation = await Collab.GetOrCreateAsync(ProjectId);
-            _systemPrompt = await Collab.GetSystemPromptAsync(ProjectId);
+            _context = await Collab.GetContextAsync(ProjectId);
             _selectedProviderId = _conversation.SelectedProviderId;
             await LoadChatProviderStateAsync();
             _messages = (await Collab.LoadMessagesAsync(_conversation.Id)).ToList();
@@ -471,6 +473,14 @@
 
     protected override bool ShouldRender() => !_turnUpdates.IsApplying;
 
+    private async Task<ContextAssembly> InspectContextAsync(CancellationToken cancellationToken)
+    {
+        _context = await Collab.GetContextAsync(ProjectId, cancellationToken);
+        UpdateConversationTokenCount();
+        StateHasChanged();
+        return _context;
+    }
+
     private void UpdateConversationTokenCount()
     {
         if (_turnUpdates.DeferTokenRecount())
@@ -486,7 +496,7 @@
             message => message,
             _live,
             _pendingUserText,
-            _systemPrompt);
+            _context?.Assemble());
     }
 
     private static List<ChatMessagePart> BuildMessageParts(OutlineMessage message, IReadOnlyDictionary<string, OutlineMessage> byCallId)

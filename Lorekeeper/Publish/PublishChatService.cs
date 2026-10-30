@@ -22,7 +22,7 @@ public interface IPublishChatService
     Task<IReadOnlyList<PublishMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken cancellationToken = default);
     Task<ChatProviderAvailability> GetChatProviderAvailabilityAsync(Guid projectId, CancellationToken cancellationToken = default);
     Task SetSelectedProviderAsync(Guid projectId, int? providerId, CancellationToken cancellationToken = default);
-    Task<string> GetSystemPromptAsync(Guid projectId, Guid? selectedEditionId, PublishAssistantWorkspaceContext? workspaceContext = null, CancellationToken cancellationToken = default);
+    Task<ContextAssembly> GetContextAsync(Guid projectId, Guid? selectedEditionId, PublishAssistantWorkspaceContext? workspaceContext = null, CancellationToken cancellationToken = default);
     IAsyncEnumerable<PublishTurnUpdate> SendAsync(
         Guid projectId,
         Guid? selectedEditionId,
@@ -222,16 +222,11 @@ IAppDatabaseOperationFactory database, IChatImageAttachmentService imageAttachme
         await databaseOperation.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<string> GetSystemPromptAsync(
+    public async Task<ContextAssembly> GetContextAsync(
         Guid projectId,
         Guid? selectedEditionId,
         PublishAssistantWorkspaceContext? workspaceContext = null,
-        CancellationToken cancellationToken = default) =>
-        (await BuildRequestPromptAsync(projectId, selectedEditionId, workspaceContext, cancellationToken)).Text;
-
-    private async Task<ChatPrompt> BuildRequestPromptAsync(
-        Guid projectId, Guid? selectedEditionId, PublishAssistantWorkspaceContext? workspaceContext,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
         await using var databaseOperation = await database.OpenReadAsync(cancellationToken);
         var projects = databaseOperation.Repositories.Projects;
@@ -255,7 +250,16 @@ IAppDatabaseOperationFactory database, IChatImageAttachmentService imageAttachme
                     + "\n\n" + AssistantWorkflowInstructions.PublicationCompositionDesign
                     + "\n\n" + AssistantWorkflowInstructions.PublicationDesign),
             cancellationToken);
-        return assembly.ToPrompt(SystemPromptAgentRole.Publish).WithTurnContext(selection + "\n\n" + visibleWorkspace);
+        var target = new ContextItem(
+            Key: "publish-workspace-target",
+            Kind: ContextItemKind.DynamicGuidance,
+            Label: "Selected Publish Target",
+            Body: selection + "\n\n" + visibleWorkspace,
+            IsEnabled: true,
+            IsRemovable: false,
+            Badge: "App",
+            IsProtected: true);
+        return assembly with { Items = [.. assembly.Items, target] };
     }
 
     private async Task<string> DescribeVisibleWorkspaceAsync(
@@ -404,7 +408,8 @@ IAppDatabaseOperationFactory database, IChatImageAttachmentService imageAttachme
             chat = await clients.CreateChatClientAsync(persistedProvider, cancellationToken);
             assistantContext = new PublishAssistantContext(projectId, conversation.Id, selectedEditionId, workspaceContext, visionReady, cancellationToken);
             aiTools = await tools.BuildAsync(assistantContext, cancellationToken);
-            requestPrompt = await BuildRequestPromptAsync(projectId, selectedEditionId, workspaceContext, cancellationToken);
+            requestPrompt = (await GetContextAsync(projectId, selectedEditionId, workspaceContext, cancellationToken))
+                .ToPrompt(SystemPromptAgentRole.Publish);
         }
         catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
         {

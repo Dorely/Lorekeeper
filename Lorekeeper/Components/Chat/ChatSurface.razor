@@ -1,5 +1,6 @@
 @namespace Lorekeeper.Components.Chat
 @using Lorekeeper.ChatTurns
+@using Lorekeeper.Context
 @using Lorekeeper.Llm
 @implements IAsyncDisposable
 @inject IJSRuntime JS
@@ -11,7 +12,16 @@
             <span class="chat-title">@Title</span>
             @if (!string.IsNullOrWhiteSpace(TokenText))
             {
-                <span class="chat-token-count" title="@TokenTitle">@TokenText</span>
+                @if (LoadContext is not null)
+                {
+                    <button type="button" class="chat-token-count chat-token-inspect"
+                            title="@($"{TokenTitle} Click to inspect the loaded context.")"
+                            aria-haspopup="dialog" @onclick="OpenContextAsync">@TokenText</button>
+                }
+                else
+                {
+                    <span class="chat-token-count" title="@TokenTitle">@TokenText</span>
+                }
             }
         </div>
         <div class="chat-header-controls">
@@ -133,12 +143,27 @@
                       Closed="CloseImageModal" />
 }
 
+@if (_contextOpen)
+{
+    <ChatContextModal ProjectId="@ProjectId"
+                      Surface="@Surface"
+                      Title="@Title"
+                      TokenText="@TokenText"
+                      Context="@_context"
+                      Loading="@_contextLoading"
+                      Error="@_contextError"
+                      OnRefresh="RefreshContextAsync"
+                      OnClose="CloseContext" />
+}
+
 @code {
     [Parameter] public string Title { get; set; } = "Chat";
     [Parameter, EditorRequired] public Guid ProjectId { get; set; }
     [Parameter, EditorRequired] public ChatTurnSurface Surface { get; set; }
     [Parameter] public string? TokenText { get; set; }
     [Parameter] public string? TokenTitle { get; set; }
+    /// <summary>Rebuilds the surface's automatic context; when set, the token estimate opens the context inspector.</summary>
+    [Parameter] public Func<CancellationToken, Task<ContextAssembly>>? LoadContext { get; set; }
     [Parameter] public bool ShowTokenResetSuggestion { get; set; }
     [Parameter] public bool Loading { get; set; }
     [Parameter] public string LoadingText { get; set; } = "Loading...";
@@ -188,6 +213,54 @@
     private bool _imagePickerOpen;
     private string? _composerError;
     private IReadOnlyCollection<Guid> ComposerImageIds => _composerImages.Select(image => image.ImageId).ToList();
+    private bool _contextOpen;
+    private bool _contextLoading;
+    private string? _contextError;
+    private ContextAssembly? _context;
+    private CancellationTokenSource? _contextCts;
+
+    private async Task OpenContextAsync()
+    {
+        _contextOpen = true;
+        await RefreshContextAsync();
+    }
+
+    private async Task RefreshContextAsync()
+    {
+        if (LoadContext is null) return;
+        _contextCts?.Cancel();
+        _contextCts?.Dispose();
+        var cts = _contextCts = new CancellationTokenSource();
+        _contextLoading = true;
+        _contextError = null;
+        try
+        {
+            var context = await LoadContext(cts.Token);
+            if (!cts.IsCancellationRequested)
+                _context = context;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested)
+                _contextError = ex.Message;
+        }
+        finally
+        {
+            if (ReferenceEquals(_contextCts, cts))
+                _contextLoading = false;
+        }
+    }
+
+    private void CloseContext()
+    {
+        _contextCts?.Cancel();
+        _contextOpen = false;
+        _contextLoading = false;
+        _contextError = null;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -585,5 +658,7 @@
             try { await _module.DisposeAsync(); } catch { }
         }
         _selfReference?.Dispose();
+        _contextCts?.Cancel();
+        _contextCts?.Dispose();
     }
 }

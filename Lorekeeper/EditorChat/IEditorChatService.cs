@@ -1,3 +1,4 @@
+using Lorekeeper.Context;
 using Lorekeeper.Models;
 using Lorekeeper.Images;
 using Lorekeeper.Manuscripts;
@@ -10,6 +11,7 @@ public interface IEditorChatService
     Task<EditorConversation> GetOrCreateAsync(Guid projectId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<EditorMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken cancellationToken = default);
     Task<ChatProviderAvailability> GetChatProviderAvailabilityAsync(Guid projectId, CancellationToken cancellationToken = default);
+    Task<ContextAssembly> GetContextAsync(Guid projectId, Guid? currentChapterId, EditorContentTarget contentTarget, CancellationToken cancellationToken = default);
     Task SetSelectedProviderAsync(Guid projectId, int? providerId, CancellationToken cancellationToken = default);
     Task<EditorContestSettings> GetContestSettingsAsync(Guid projectId, CancellationToken cancellationToken = default);
     Task SetContestModeEnabledAsync(Guid projectId, bool enabled, CancellationToken cancellationToken = default);

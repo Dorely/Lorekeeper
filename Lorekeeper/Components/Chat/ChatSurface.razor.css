@@ -36,6 +36,25 @@
     line-height: 1.2;
 }
 
+.chat-token-inspect {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.chat-token-inspect:hover {
+    color: var(--lk-accent);
+}
+
+.chat-token-inspect:focus-visible {
+    outline: 2px solid var(--lk-focus);
+    outline-offset: 2px;
+}
+
 .chat-header-controls {
     display: flex;
     align-items: center;

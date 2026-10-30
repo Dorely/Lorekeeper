@@ -134,13 +134,13 @@ public sealed class WorldService(
         databaseOperation.Repositories.WorldConversations.UpdateSelectedProvider(conversation);
         await databaseOperation.SaveChangesAsync(cancellationToken);
     }
-    public async Task<string> GetSystemPromptAsync(Guid projectId, CancellationToken cancellationToken = default)
+    public async Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default)
     {
         await using var databaseOperation = await database.OpenReadAsync(cancellationToken);
         var projects = databaseOperation.Repositories.Projects;
         var project = await projects.GetByIdAsync(projectId, cancellationToken)
             ?? throw new InvalidOperationException($"Project {projectId} not found.");
-        return await BuildSystemPromptAsync(project, cancellationToken);
+        return await BuildContextAsync(project, string.Empty, cancellationToken);
     }
 
     public async Task<ResearchActivity> GetActivityAsync(Guid projectId, CancellationToken cancellationToken = default)
@@ -304,14 +304,7 @@ public sealed class WorldService(
         try
         {
             chat = await chatClientFactory.CreateChatClientAsync(chatProvider, cancellationToken);
-            initialAssembly = await contextBuilder.BuildAsync(
-                new ContextBuildRequest(
-                    project,
-                    UserMessage: userText,
-                    Purpose: ContextBuildPurpose.World,
-                    OperatingRules: WorldWorkflowInstructions
-                        + "\n\n" + AssistantWorkflowInstructions.EntityVisualExamples),
-                cancellationToken);
+            initialAssembly = await BuildContextAsync(project, userText, cancellationToken);
             requestPrompt = initialAssembly.ToPrompt(SystemPromptAgentRole.World);
             // World tools always mutate the live project. Review derives pending work from
             // the version-history baseline rather than a per-turn staging overlay.
@@ -878,17 +871,15 @@ public sealed class WorldService(
     private static string FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
 
-    private async Task<string> BuildSystemPromptAsync(Project project, CancellationToken cancellationToken)
-    {
-        var assembly = await contextBuilder.BuildAsync(
+    private Task<ContextAssembly> BuildContextAsync(Project project, string userText, CancellationToken cancellationToken) =>
+        contextBuilder.BuildAsync(
             new ContextBuildRequest(
                 project,
+                UserMessage: userText,
                 Purpose: ContextBuildPurpose.World,
                 OperatingRules: WorldWorkflowInstructions
                     + "\n\n" + AssistantWorkflowInstructions.EntityVisualExamples),
             cancellationToken);
-        return assembly.Assemble();
-    }
 
     private void OnToolMutated() => _mutatedSinceYield = true;
 

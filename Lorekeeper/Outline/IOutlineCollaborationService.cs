@@ -1,3 +1,4 @@
+using Lorekeeper.Context;
 using Lorekeeper.Models;
 using Lorekeeper.Llm;
 
@@ -22,7 +23,11 @@ public interface IOutlineCollaborationService
     Task<IReadOnlyList<OutlineMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken cancellationToken = default);
     Task<ChatProviderAvailability> GetChatProviderAvailabilityAsync(Guid projectId, CancellationToken cancellationToken = default);
     Task SetSelectedProviderAsync(Guid projectId, int? providerId, CancellationToken cancellationToken = default);
-    Task<string> GetSystemPromptAsync(Guid projectId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Builds the automatic context the next turn sends, for the conversation's token estimate and inspection.
+    /// </summary>
+    Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends a user message and yields incremental updates as the assistant responds and

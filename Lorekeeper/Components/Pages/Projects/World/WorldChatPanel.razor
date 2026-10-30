@@ -1,3 +1,4 @@
+@using Lorekeeper.Context
 @using Lorekeeper.Components.Chat
 @using Lorekeeper.Components.Pages.Projects.Outline
 @using Lorekeeper.ChatTurns
@@ -18,6 +19,7 @@
              ProjectId="@ProjectId"
              Surface="ChatTurnSurface.World"
              TokenText="@_conversationTokens.Text(ConversationTokenUnitLabel, ConversationTokenLimit)"
+             LoadContext="InspectContextAsync"
              TokenTitle="@_conversationTokens.Title(ConversationTokenTitleLabel, ConversationTokenLimit, ActiveModelId)"
              ShowTokenResetSuggestion="@_conversationTokens.ShouldSuggestReset(ConversationTokenLimit)"
              Loading="@_loading"
@@ -79,7 +81,7 @@
     private Guid? _listeningTurnId;
     private Guid? _loadedProjectId;
     private string? _pendingUserText;
-    private string _systemPrompt = string.Empty;
+    private ContextAssembly? _context;
     private ChatTranscriptTokenCount _conversationTokens = ChatTranscriptTokenCount.Empty;
     private readonly ChatTurnUpdateBatch _turnUpdates = new();
     private ChatProviderAvailability? _chatAvailability;
@@ -115,7 +117,7 @@
             await LoadChatProviderStateAsync();
             _messages = (await World.LoadMessagesAsync(_conversation.Id)).ToList();
             _messageImages = await ImageAttachments.LoadForSurfaceAsync(ProjectId, ChatTurnSurface.World);
-            _systemPrompt = await World.GetSystemPromptAsync(ProjectId);
+            _context = await World.GetContextAsync(ProjectId);
             var activeTurn = ChatTurns.GetActiveTurn(ProjectId);
             RebuildRenderable(activeTurn?.StartedAtUtc);
             if (activeTurn is not null)
@@ -356,7 +358,7 @@
         await LoadChatProviderStateAsync();
         _messages = (await World.LoadMessagesAsync(_conversation.Id)).ToList();
         _messageImages = await ImageAttachments.LoadForSurfaceAsync(ProjectId, ChatTurnSurface.World);
-        _systemPrompt = await World.GetSystemPromptAsync(ProjectId);
+        _context = await World.GetContextAsync(ProjectId);
         RebuildRenderable();
         _pendingUserText = null;
         _live = null;
@@ -453,6 +455,14 @@
 
     protected override bool ShouldRender() => !_turnUpdates.IsApplying;
 
+    private async Task<ContextAssembly> InspectContextAsync(CancellationToken cancellationToken)
+    {
+        _context = await World.GetContextAsync(ProjectId, cancellationToken);
+        UpdateConversationTokenCount();
+        StateHasChanged();
+        return _context;
+    }
+
     private void UpdateConversationTokenCount()
     {
         if (_turnUpdates.DeferTokenRecount())
@@ -468,7 +478,7 @@
             message => message,
             _live,
             _pendingUserText,
-            _systemPrompt);
+            _context?.Assemble());
     }
 
     private static List<ChatMessagePart> BuildMessageParts(WorldMessage message, IReadOnlyDictionary<string, WorldMessage> byCallId)

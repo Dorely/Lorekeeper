@@ -1,5 +1,6 @@
 @using Lorekeeper.ChatTurns
 @using Lorekeeper.Components.Chat
+@using Lorekeeper.Context
 @using Lorekeeper.Models
 @using Lorekeeper.Llm
 @using Lorekeeper.Tokens
@@ -17,6 +18,7 @@
              ProjectId="@ProjectId"
              Surface="ChatTurnSurface.Voice"
              TokenText="@_conversationTokens.Text(ConversationTokenUnitLabel, ConversationTokenLimit)"
+             LoadContext="InspectContextAsync"
              TokenTitle="@_conversationTokens.Title(ConversationTokenTitleLabel, ConversationTokenLimit, ActiveModelId)"
              ShowTokenResetSuggestion="@_conversationTokens.ShouldSuggestReset(ConversationTokenLimit)"
              Loading="@_loading"
@@ -85,6 +87,7 @@
     private Guid? _loadedProjectId;
     private string? _pendingUserText;
     private ChatTranscriptTokenCount _conversationTokens = ChatTranscriptTokenCount.Empty;
+    private ContextAssembly? _context;
     private readonly ChatTurnUpdateBatch _turnUpdates = new();
     private ChatProviderAvailability? _chatAvailability;
     private IReadOnlyList<ChatModelPickerOption> _modelOptions = [];
@@ -120,6 +123,7 @@
             await LoadChatProviderStateAsync();
             _messages = (await Coach.LoadMessagesAsync(_conversation.Id)).ToList();
             _messageImages = await ImageAttachments.LoadForSurfaceAsync(ProjectId, ChatTurnSurface.Voice);
+            _context = await Coach.GetContextAsync(ProjectId);
             var activeTurn = ChatTurns.GetActiveTurn(ProjectId);
             RebuildRenderable(activeTurn?.StartedAtUtc);
             if (activeTurn is not null)
@@ -367,6 +371,7 @@
         await LoadChatProviderStateAsync();
         _messages = (await Coach.LoadMessagesAsync(_conversation.Id)).ToList();
         _messageImages = await ImageAttachments.LoadForSurfaceAsync(ProjectId, ChatTurnSurface.Voice);
+        _context = await Coach.GetContextAsync(ProjectId);
         RebuildRenderable();
         _pendingUserText = null;
         _live = null;
@@ -469,6 +474,14 @@
 
     protected override bool ShouldRender() => !_turnUpdates.IsApplying;
 
+    private async Task<ContextAssembly> InspectContextAsync(CancellationToken cancellationToken)
+    {
+        _context = await Coach.GetContextAsync(ProjectId, cancellationToken);
+        UpdateConversationTokenCount();
+        StateHasChanged();
+        return _context;
+    }
+
     private void UpdateConversationTokenCount()
     {
         if (_turnUpdates.DeferTokenRecount())
@@ -484,7 +497,7 @@
             message => message,
             _live,
             _pendingUserText,
-            VoiceService.VoiceWorkflowInstructions);
+            _context?.Assemble());
     }
 
     private static List<ChatMessagePart> BuildMessageParts(VoiceMessage message, IReadOnlyDictionary<string, VoiceMessage> byCallId)

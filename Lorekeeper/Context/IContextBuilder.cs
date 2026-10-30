@@ -3,6 +3,7 @@ using Lorekeeper.EntityVisuals;
 using Lorekeeper.Llm;
 using Lorekeeper.Models;
 using Lorekeeper.Manuscripts;
+using Lorekeeper.Tokens;
 
 namespace Lorekeeper.Context;
 
@@ -144,6 +145,16 @@ public sealed record ContextAssembly(
         ContextItemKind.BookBrief or ContextItemKind.BookFormatGuidance when role is not (SystemPromptAgentRole.Outline or SystemPromptAgentRole.Images) => PromptLifetime.StableProject,
         ContextItemKind.WorldBrief when role != SystemPromptAgentRole.World => PromptLifetime.StableProject,
         _ => PromptLifetime.TurnEphemeral,
+    };
+
+    /// <summary>Fills each missing per-item estimate so every inspection surface can show item cost.</summary>
+    public ContextAssembly WithTokenEstimates(ITokenCounter tokenCounter) => this with
+    {
+        Items = Items
+            .Select(item => item.EstimatedTokens > 0
+                ? item
+                : item with { EstimatedTokens = Math.Max(1, tokenCounter.Count(item.Body).TokenCount) })
+            .ToList(),
     };
 
     /// <summary>Complete text projection for inspection and immutable contest capture.</summary>

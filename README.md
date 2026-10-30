@@ -199,6 +199,10 @@ technical map.
   the surface's initial greeting, and retains the exact conversation choice,
   including an unavailable provider ID. These chat transcripts and model choices
   remain local rather than entering project import/export.
+- Clicking any assistant chat's token estimate opens a read-only view of the
+  automatic context its next turn sends, rebuilt from the live project: each
+  section with its estimated tokens, grouped into application instructions,
+  project direction, and the per-turn workspace, plus a full-text view.
 - Each chapter's Assistant Memory can be reset from its panel header, clearing
   manual additions and exclusions so the current default context is rebuilt,
   including default-on Writing Samples.

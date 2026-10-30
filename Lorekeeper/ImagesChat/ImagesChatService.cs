@@ -221,13 +221,13 @@ public sealed class ImagesChatService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<string> GetSystemPromptAsync(Guid projectId, CancellationToken cancellationToken = default)
+    public async Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default)
     {
         await using var databaseOperation = await database.OpenReadAsync(cancellationToken);
         var projects = databaseOperation.Repositories.Projects;
         var project = await projects.GetByIdAsync(projectId, cancellationToken)
             ?? throw new InvalidOperationException($"Project {projectId} not found.");
-        return await BuildSystemPromptAsync(project, cancellationToken);
+        return await BuildContextAsync(project, string.Empty, cancellationToken);
     }
 
     public async Task ResetAsync(Guid projectId, CancellationToken cancellationToken = default)
@@ -332,13 +332,7 @@ public sealed class ImagesChatService(
                 projects => projects.GetByIdAsync(projectId, cancellationToken),
                 cancellationToken)
                 ?? throw new InvalidOperationException($"Project {projectId} not found.");
-            initialAssembly = await contextBuilder.BuildAsync(
-                new ContextBuildRequest(
-                    project,
-                    UserMessage: userText,
-                    Purpose: ContextBuildPurpose.Images,
-                    OperatingRules: ImagesWorkflowInstructions + "\n\n" + AssistantWorkflowInstructions.VisualCreationWorkflow),
-                cancellationToken);
+            initialAssembly = await BuildContextAsync(project, userText, cancellationToken);
             requestPrompt = initialAssembly.ToPrompt(SystemPromptAgentRole.Images);
             chat = await chatClientFactory.CreateChatClientAsync(chatProvider, cancellationToken);
             toolContext = new ImagesChatToolContext(
@@ -581,16 +575,14 @@ public sealed class ImagesChatService(
         }
     }
 
-    private async Task<string> BuildSystemPromptAsync(Project project, CancellationToken cancellationToken)
-    {
-        var assembly = await contextBuilder.BuildAsync(
+    private Task<ContextAssembly> BuildContextAsync(Project project, string userText, CancellationToken cancellationToken) =>
+        contextBuilder.BuildAsync(
             new ContextBuildRequest(
                 project,
+                UserMessage: userText,
                 Purpose: ContextBuildPurpose.Images,
                 OperatingRules: ImagesWorkflowInstructions + "\n\n" + AssistantWorkflowInstructions.VisualCreationWorkflow),
             cancellationToken);
-        return assembly.Assemble();
-    }
 
     private static IReadOnlyList<ImagesChatVisualAttachment> BuildAttachmentVisuals(
         IReadOnlyList<ProjectImageChatAttachmentView> attachments) =>

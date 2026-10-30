@@ -73,6 +73,59 @@ public sealed class EditorChatService(
             : ChatProviderAvailability.Unavailable(selection.Message, selection.Provider);
     }
 
+    public async Task<ContextAssembly> GetContextAsync(
+        Guid projectId,
+        Guid? currentChapterId,
+        EditorContentTarget contentTarget,
+        CancellationToken cancellationToken = default)
+    {
+        var project = await turnEngine.ReadAsync(
+            repositories => repositories.Projects,
+            projects => projects.GetByIdAsync(projectId, cancellationToken),
+            cancellationToken)
+            ?? throw new InvalidOperationException($"Project {projectId} not found.");
+        var currentChapter = currentChapterId is { } chapterId
+            ? await chapters.GetAsync(chapterId, cancellationToken)
+            : null;
+        if (currentChapter is not null && currentChapter.ProjectId != projectId)
+            currentChapter = null;
+
+        var assembly = await contextBuilder.BuildAsync(
+            new ContextBuildRequest(project, currentChapter, string.Empty, ContextBuildPurpose.Editor, ContentTarget: contentTarget),
+            cancellationToken);
+        return contentTarget.IsCore
+            ? assembly
+            : WithContentTarget(assembly, await ReadContentTargetEditionAsync(projectId, contentTarget, cancellationToken));
+    }
+
+    private Task<PublicationEdition> ReadContentTargetEditionAsync(
+        Guid projectId,
+        EditorContentTarget contentTarget,
+        CancellationToken cancellationToken) =>
+        turnEngine.ReadAsync(
+            async db => await db.PublicationEditions.SingleOrDefaultAsync(
+                item => item.Id == contentTarget.EditionId && item.ProjectId == projectId && item.EditionSpecificContentEnabled,
+                cancellationToken)
+                ?? throw new InvalidOperationException("The selected edition content target is unavailable."),
+            cancellationToken);
+
+    private static ContextAssembly WithContentTarget(ContextAssembly assembly, PublicationEdition edition) => assembly with
+    {
+        Items =
+        [
+            .. assembly.Items,
+            new ContextItem(
+                Key: "editor-content-target",
+                Kind: ContextItemKind.DynamicGuidance,
+                Label: "Selected Editor content target",
+                Body: $"You are editing the publication release '{edition.Name}' ({edition.Id:D}). All manuscript, Figure, Designed Page, review, contest, and revision operations apply only to this selected release. Do not mutate the shared outline, Book Brief, canon, entities, links, or project facts. Saved Book Text Styles are shared project resources: you may create and apply a new style, but never update or delete an existing shared style from this edition turn. The release ID is protected context and must not be requested from the user or supplied as a tool argument.",
+                IsEnabled: true,
+                IsRemovable: false,
+                Badge: "App",
+                IsProtected: true),
+        ],
+    };
+
     public async Task SetSelectedProviderAsync(
         Guid projectId,
         int? providerId,
@@ -307,13 +360,8 @@ public sealed class EditorChatService(
             contestSystemPrompt = EditorContestService.CaptureSystemPrompt(assembly);
             if (!contentTarget.IsCore)
             {
-                var edition = await turnEngine.ReadAsync(
-                    db => db.PublicationEditions.SingleOrDefaultAsync(
-                        item => item.Id == contentTarget.EditionId && item.ProjectId == projectId && item.EditionSpecificContentEnabled,
-                        cancellationToken),
-                    cancellationToken) ?? throw new InvalidOperationException("The selected edition content target is unavailable.");
-                var targetPrompt = $"\n\n## Selected Editor content target\nYou are editing the publication release '{edition.Name}' ({edition.Id:D}). All manuscript, Figure, Designed Page, review, contest, and revision operations apply only to this selected release. Do not mutate the shared outline, Book Brief, canon, entities, links, or project facts. Saved Book Text Styles are shared project resources: you may create and apply a new style, but never update or delete an existing shared style from this edition turn. The release ID is protected context and must not be requested from the user or supplied as a tool argument.";
-                requestPrompt = requestPrompt.WithTurnContext(targetPrompt);
+                var edition = await ReadContentTargetEditionAsync(projectId, contentTarget, cancellationToken);
+                requestPrompt = WithContentTarget(assembly, edition).ToPrompt(SystemPromptAgentRole.Editor);
                 contestSystemPrompt += $"\n\n## Selected content target\nPublication release: {edition.Name} ({edition.Id:D}). The captured manuscript and replacement scope belong to this release.";
             }
             userMessage.ContextSnapshotJson = assembly.SnapshotJson();

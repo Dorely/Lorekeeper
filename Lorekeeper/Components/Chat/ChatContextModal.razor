@@ -1,0 +1,207 @@
+@namespace Lorekeeper.Components.Chat
+@using Lorekeeper.ChatTurns
+@using Lorekeeper.Context
+@using Lorekeeper.Llm
+@using Lorekeeper.Tokens
+@inject ITokenCounter TokenCounter
+
+<div class="chat-context-backdrop" @onclick="CloseAsync">
+    <section class="chat-context-modal"
+             role="dialog"
+             aria-modal="true"
+             aria-label="@($"{Title} loaded context")"
+             @onclick:stopPropagation="true">
+        <header class="chat-context-header">
+            <div class="chat-context-heading">
+                <span class="chat-context-kicker">@Title</span>
+                <h5>Loaded context</h5>
+                @if (!string.IsNullOrWhiteSpace(TokenText))
+                {
+                    <span class="chat-context-total">@TokenText</span>
+                }
+            </div>
+            <div class="chat-context-header-actions">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Context view">
+                    <button type="button" class="btn @(_fullText ? "btn-outline-secondary" : "btn-secondary")"
+                            aria-pressed="@(!_fullText)" @onclick="() => _fullText = false">Sections</button>
+                    <button type="button" class="btn @(_fullText ? "btn-secondary" : "btn-outline-secondary")"
+                            aria-pressed="@_fullText" @onclick="() => _fullText = true">Full text</button>
+                </div>
+                <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@Loading" @onclick="OnRefresh">Refresh</button>
+                <button type="button" class="btn-close" aria-label="Close" @onclick="CloseAsync"></button>
+            </div>
+        </header>
+        <div class="chat-context-body">
+            <p class="chat-context-note">
+                Automatic context is rebuilt from the live project at the start of every turn. The conversation
+                history, your new message, and attached images travel with it; earlier tool calls and results are
+                not replayed.
+            </p>
+
+            @if (!string.IsNullOrWhiteSpace(Error))
+            {
+                <div class="alert alert-danger chat-context-alert">
+                    The loaded context could not be built: @Error
+                    <button type="button" class="btn btn-link btn-sm p-0 ms-1" @onclick="OnRefresh">Try again</button>
+                </div>
+            }
+
+            @if (_assembly is null)
+            {
+                @if (Loading)
+                {
+                    <p class="text-muted small mb-0"><em>Loading context...</em></p>
+                }
+            }
+            else if (_fullText)
+            {
+                <pre class="chat-context-text chat-context-full">@_assembly.Assemble()</pre>
+            }
+            else
+            {
+                @foreach (var group in Groups(_assembly))
+                {
+                    <section class="chat-context-group" @key="group.Lifetime">
+                        <div class="chat-context-group-head">
+                            <h6>@GroupLabel(group.Lifetime)</h6>
+                            <span>~@group.Items.Sum(item => item.EstimatedTokens).ToString("N0") tokens</span>
+                        </div>
+                        <p class="chat-context-group-note">@GroupNote(group.Lifetime)</p>
+                        @foreach (var item in group.Items)
+                        {
+                            @RenderItem(item)
+                        }
+                    </section>
+                }
+
+                var excluded = _assembly.Items.Where(item => !item.IsEnabled).ToList();
+                @if (excluded.Count > 0)
+                {
+                    <section class="chat-context-group chat-context-group--excluded">
+                        <div class="chat-context-group-head">
+                            <h6>Excluded</h6>
+                            <span>Not sent</span>
+                        </div>
+                        <p class="chat-context-group-note">Hidden from this chapter's context in Assistant Memory.</p>
+                        @foreach (var item in excluded)
+                        {
+                            @RenderItem(item)
+                        }
+                    </section>
+                }
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    [Parameter, EditorRequired] public ChatTurnSurface Surface { get; set; }
+    [Parameter] public string Title { get; set; } = "Chat";
+    [Parameter] public string? TokenText { get; set; }
+    [Parameter] public ContextAssembly? Context { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public EventCallback OnRefresh { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ContextAssembly? _sourceAssembly;
+    private ContextAssembly? _assembly;
+    private bool _fullText;
+    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_sourceAssembly, Context))
+            return;
+        _sourceAssembly = Context;
+        _assembly = Context?.WithTokenEstimates(TokenCounter);
+    }
+
+    private RenderFragment RenderItem(ContextItem item) => __builder =>
+    {
+        var id = ItemId(item);
+        var expanded = _expanded.Contains(id);
+        <div class="chat-context-item @(item.IsEnabled ? string.Empty : "chat-context-item--excluded")" @key="id">
+            <button type="button" class="chat-context-item-head" aria-expanded="@expanded" @onclick="() => Toggle(id)">
+                <span class="chat-context-chevron" aria-hidden="true">@(expanded ? "▾" : "▸")</span>
+                <span class="chat-context-label">@item.Label</span>
+                @if (!string.IsNullOrWhiteSpace(item.Badge))
+                {
+                    <span class="chat-context-badge">@item.Badge</span>
+                }
+                @if (item.Origin != ContextItemOrigin.Application && item.Origin != ContextItemOrigin.User)
+                {
+                    <span class="chat-context-badge">@item.Origin</span>
+                }
+                <span class="chat-context-badge">~@item.EstimatedTokens.ToString("N0") tokens</span>
+            </button>
+            @if (!string.IsNullOrWhiteSpace(item.Reason))
+            {
+                <div class="chat-context-reason">@item.Reason</div>
+            }
+            @if (item.Visuals is { Count: > 0 })
+            {
+                <div class="chat-context-visuals">
+                    @foreach (var visual in item.Visuals.Take(6))
+                    {
+                        <img src="@($"/projects/{ProjectId:N}/images/{visual.ImageId:N}/content?maxEdge=160")" alt="@visual.AltText" title="@visual.Label" />
+                    }
+                    <span>@item.Visuals.Count visual@(item.Visuals.Count == 1 ? string.Empty : "s")</span>
+                </div>
+            }
+            @if (expanded)
+            {
+                <pre class="chat-context-text">@item.Body</pre>
+            }
+        </div>
+    };
+
+    private SystemPromptAgentRole Role => Surface switch
+    {
+        ChatTurnSurface.Outline => SystemPromptAgentRole.Outline,
+        ChatTurnSurface.Editor => SystemPromptAgentRole.Editor,
+        ChatTurnSurface.World => SystemPromptAgentRole.World,
+        ChatTurnSurface.Images => SystemPromptAgentRole.Images,
+        ChatTurnSurface.Voice => SystemPromptAgentRole.Voice,
+        ChatTurnSurface.Publish => SystemPromptAgentRole.Publish,
+        _ => throw new ArgumentOutOfRangeException(nameof(Surface)),
+    };
+
+    private IEnumerable<(PromptLifetime Lifetime, IReadOnlyList<ContextItem> Items)> Groups(ContextAssembly assembly)
+    {
+        var enabled = assembly.Items.Where(item => item.IsEnabled).ToList();
+        foreach (var lifetime in Enum.GetValues<PromptLifetime>())
+        {
+            var items = enabled.Where(item => ContextAssembly.LifetimeFor(item.Kind, Role) == lifetime).ToList();
+            if (items.Count > 0)
+                yield return (lifetime, items);
+        }
+    }
+
+    private static string GroupLabel(PromptLifetime lifetime) => lifetime switch
+    {
+        PromptLifetime.StableApplication => "Application instructions",
+        PromptLifetime.StableProject => "Project direction",
+        PromptLifetime.TurnEphemeral => "Turn workspace",
+        _ => lifetime.ToString(),
+    };
+
+    private static string GroupNote(PromptLifetime lifetime) => lifetime switch
+    {
+        PromptLifetime.StableApplication => "Lorekeeper's charter and workflow rules, sent first.",
+        PromptLifetime.StableProject => "Your reusable project direction, sent before the conversation history.",
+        PromptLifetime.TurnEphemeral => "Current project state, rebuilt for each turn and sent after the conversation history and your new message.",
+        _ => string.Empty,
+    };
+
+    private static string ItemId(ContextItem item) => $"{item.Kind}:{item.Key}:{item.Origin}";
+
+    private void Toggle(string id)
+    {
+        if (!_expanded.Remove(id))
+            _expanded.Add(id);
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+}

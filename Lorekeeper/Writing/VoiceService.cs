@@ -83,6 +83,14 @@ IAppDatabaseOperationFactory database, IChatImageAttachmentService imageAttachme
             : ChatProviderAvailability.Unavailable(selection.Message, selection.Provider);
     }
 
+    public async Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default)
+    {
+        await using var databaseOperation = await database.OpenReadAsync(cancellationToken);
+        var project = await databaseOperation.Repositories.Projects.GetByIdAsync(projectId, cancellationToken)
+            ?? throw new InvalidOperationException($"Project {projectId} not found.");
+        return await BuildContextAsync(project, string.Empty, cancellationToken);
+    }
+
     public async Task SetSelectedProviderAsync(
         Guid projectId,
         int? providerId,
@@ -199,9 +207,7 @@ IAppDatabaseOperationFactory database, IChatImageAttachmentService imageAttachme
                 projects => projects.GetByIdAsync(projectId, cancellationToken),
                 cancellationToken)
                 ?? throw new InvalidOperationException($"Project {projectId} not found.");
-            requestPrompt = (await contextBuilder.BuildAsync(new ContextBuildRequest(
-                project, UserMessage: userText, Purpose: ContextBuildPurpose.Voice,
-                OperatingRules: VoiceWorkflowInstructions), cancellationToken)).ToPrompt(SystemPromptAgentRole.Voice);
+            requestPrompt = (await BuildContextAsync(project, userText, cancellationToken)).ToPrompt(SystemPromptAgentRole.Voice);
             chat = await chatClientFactory.CreateChatClientAsync(persistedProvider, cancellationToken);
             toolContext = new VoiceContext(project.Id, currentSampleTitle, currentSampleBody, visionReady);
             aiTools = tools.Build(toolContext);
@@ -410,6 +416,11 @@ IAppDatabaseOperationFactory database, IChatImageAttachmentService imageAttachme
             }
         }
     }
+
+    private Task<ContextAssembly> BuildContextAsync(Project project, string userText, CancellationToken cancellationToken) =>
+        contextBuilder.BuildAsync(new ContextBuildRequest(
+            project, UserMessage: userText, Purpose: ContextBuildPurpose.Voice,
+            OperatingRules: VoiceWorkflowInstructions), cancellationToken);
 
     private async Task PersistFailedAssistantAsync(Guid conversationId, int order, string error)
     {

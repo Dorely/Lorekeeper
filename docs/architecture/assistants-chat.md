@@ -232,6 +232,17 @@ retrieval/review capability state. Assistant Memory and token previews still
 include every enabled section and keep user direction distinguishable from app
 rules. Context snapshot traces and immutable contest captures remain intact.
 
+Each surface service exposes `GetContextAsync`, returning the same
+ContextAssembly its turn builds (previews pass empty user text). Turn-only
+target state is a protected item rather than appended text: Outline's direct
+reference manifest, Publish's selected target and visible workspace, and the
+Editor's non-Core content target. Every panel's header token estimate counts that
+assembly (Voice included) and, when clicked, opens the shared application-owned
+ChatContextModal: a fresh rebuild grouped by prompt lifetime with per-item and
+per-group token estimates, excluded Assistant Memory items, visual thumbnails, and
+a full-text projection. Send-time image history and attachment pixels are not
+part of the assembly.
+
 The shared image-payload client recomputes semantic cache endpoints on a copied
 request after each tool batch/trim, at most four in priority order: application
 instructions, the current canonical user, the previous request's endpoint, the
@@ -761,7 +772,7 @@ assistant evidence link never silently creates a manuscript citation.
 | File or family | Architectural role |
 |---|---|
 | [`Lorekeeper/ChatTurns/`](../../Lorekeeper/ChatTurns/) | Shared surface identity, active-turn lifetime, protocol engine, provenance-bound replay, compaction, message-store boundary, and image attachments. |
-| [`Lorekeeper/Components/Chat/`](../../Lorekeeper/Components/Chat/) | Shared chat shell, model picker, transcript models/token projection, inert Markdown rendering, tool chips, and composer behavior. |
+| [`Lorekeeper/Components/Chat/`](../../Lorekeeper/Components/Chat/) | Shared chat shell, model picker, transcript models/token projection, inert Markdown rendering, tool chips, composer behavior, and the loaded-context inspector modal. |
 | [`Lorekeeper/Llm/SystemPromptComposer.cs`](../../Lorekeeper/Llm/SystemPromptComposer.cs) and [`AssistantWorkflowInstructions.cs`](../../Lorekeeper/Llm/AssistantWorkflowInstructions.cs) | Typed prompt composition, semantic lifetimes (`ChatPrompt.cs`), and code-owned cross-surface workflow/tool rules. |
 | [`Lorekeeper/Outline/OutlineCollaborationService.cs`](../../Lorekeeper/Outline/OutlineCollaborationService.cs), [`OutlineCollaborationTools.cs`](../../Lorekeeper/Outline/OutlineCollaborationTools.cs), and [`OutlineChatTurnRunner.cs`](../../Lorekeeper/Outline/OutlineChatTurnRunner.cs) | Outline assistant adapter, automatic context, direct structural/canon mutations, and turn updates. |
 | [`Lorekeeper/EditorChat/`](../../Lorekeeper/EditorChat/) | Editor adapter/tools, one-step revision-safe manuscript apply, Git-backed Review page, contests, revision jobs/workers, and active-turn updates. |

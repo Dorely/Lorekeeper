@@ -1,3 +1,4 @@
+using Lorekeeper.Context;
 using Lorekeeper.Models;
 using Lorekeeper.Llm;
 
@@ -13,7 +14,7 @@ public interface IImagesChatService
     Task<ProjectImageChatAttachmentView> AttachImageAsync(Guid projectId, Guid imageId, CancellationToken cancellationToken = default);
     Task RemoveAttachmentAsync(Guid projectId, Guid attachmentId, CancellationToken cancellationToken = default);
     Task ClearAttachmentsAsync(Guid projectId, CancellationToken cancellationToken = default);
-    Task<string> GetSystemPromptAsync(Guid projectId, CancellationToken cancellationToken = default);
+    Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default);
     IAsyncEnumerable<ImagesChatTurnUpdate> SendAsync(Guid projectId, string userText, IReadOnlyList<Guid> imageIds, int providerId, CancellationToken cancellationToken = default);
     Task ResetAsync(Guid projectId, CancellationToken cancellationToken = default);
 }

@@ -281,7 +281,7 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
                 cancellationToken));
         }
 
-        return new ContextAssembly(items.Select(AddTokenEstimate).ToList());
+        return new ContextAssembly(items).WithTokenEstimates(tokenCounter);
     }
 
     private static string ResolveOperatingRules(ContextBuildPurpose purpose, Project project)
@@ -375,11 +375,6 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
             Origin: ContextItemOrigin.DirectLink,
             IsProtected: true);
     }
-
-    private ContextItem AddTokenEstimate(ContextItem item) =>
-        item.EstimatedTokens > 0
-            ? item
-            : item with { EstimatedTokens = Math.Max(1, tokenCounter.Count(item.Body).TokenCount) };
 
     public async Task SetItemIncludedAsync(
         Guid projectId,

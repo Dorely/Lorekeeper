@@ -226,13 +226,13 @@ Entity conventions:
         databaseOperation.Repositories.OutlineConversations.UpdateSelectedProvider(conversation);
         await databaseOperation.SaveChangesAsync(cancellationToken);
     }
-    public async Task<string> GetSystemPromptAsync(Guid projectId, CancellationToken cancellationToken = default)
+    public async Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default)
     {
         await using var databaseOperation = await database.OpenReadAsync(cancellationToken);
         var projects = databaseOperation.Repositories.Projects;
         var project = await projects.GetByIdAsync(projectId, cancellationToken)
             ?? throw new InvalidOperationException($"Project {projectId} not found.");
-        return await ComposeSystemPromptAsync(project, cancellationToken);
+        return await BuildContextAsync(project, cancellationToken);
     }
 
     public async Task ResetAsync(Guid projectId, CancellationToken cancellationToken = default)
@@ -322,7 +322,7 @@ Entity conventions:
                 projects => projects.GetByIdAsync(projectId, cancellationToken),
                 cancellationToken)
                 ?? throw new InvalidOperationException($"Project {projectId} not found.");
-            requestPrompt = await ComposeRequestPromptAsync(project, cancellationToken);
+            requestPrompt = (await BuildContextAsync(project, cancellationToken)).ToPrompt(SystemPromptAgentRole.Outline);
             chat = await chatClientFactory.CreateChatClientAsync(persistedProvider, cancellationToken);
 
             // All outline tool mutations are applied immediately to the live project. Review
@@ -548,10 +548,7 @@ Entity conventions:
         }
     }
 
-    private async Task<string> ComposeSystemPromptAsync(Project project, CancellationToken cancellationToken) =>
-        (await ComposeRequestPromptAsync(project, cancellationToken)).Text;
-
-    private async Task<ChatPrompt> ComposeRequestPromptAsync(Project project, CancellationToken cancellationToken)
+    private async Task<ContextAssembly> BuildContextAsync(Project project, CancellationToken cancellationToken)
     {
         var brief = await bookBriefs.GetOrCreateAsync(project.Id, cancellationToken);
         var context = await workingContext.BuildAsync(project.Id, cancellationToken);
@@ -561,12 +558,21 @@ Entity conventions:
             SystemPromptAgentRole.Outline,
             CollaborationOperatingRules,
             WorkingContext: context, WorldBrief: await worldBriefs.GetAsync(project.Id, cancellationToken)));
+        var items = prompt.Sections.Select(ContextBuilder.ToContextItem).ToList();
         var referenceManifest = ProjectReferenceManifestFormatter.Format(
             await projectReferences.ListReferenceManifestsAsync(project.Id, cancellationToken));
-        var layout = new ContextAssembly(prompt.Sections.Select(ContextBuilder.ToContextItem).ToList())
-            .ToPrompt(SystemPromptAgentRole.Outline);
-        return referenceManifest is null ? layout
-            : layout.WithTurnContext("## Direct Project Reference Continuity\n" + referenceManifest);
+        if (referenceManifest is not null)
+            items.Add(new ContextItem(
+                Key: "project-references",
+                Kind: ContextItemKind.ProjectReferences,
+                Label: "Direct Project Reference Continuity",
+                Body: referenceManifest,
+                IsEnabled: true,
+                IsRemovable: false,
+                Badge: "Read-only continuity",
+                Origin: ContextItemOrigin.DirectLink,
+                IsProtected: true));
+        return new ContextAssembly(items);
     }
 
     // -- mutation flag (drained between yields so the UI can refresh the tree) --

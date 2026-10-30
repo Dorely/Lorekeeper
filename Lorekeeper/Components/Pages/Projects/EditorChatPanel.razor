@@ -1,19 +1,14 @@
 @using Lorekeeper.ChatTurns
-@using Lorekeeper.Chapters
 @using Lorekeeper.Context
 @using Lorekeeper.EditorChat
 @using Lorekeeper.Llm
 @using Lorekeeper.Models
 @using Lorekeeper.Manuscripts
-@using Lorekeeper.Projects
 @using Lorekeeper.Tokens
 @implements IAsyncDisposable
 @inject IEditorChatService Chat
 @inject IEditorChatTurnRunner ChatTurns
 @inject IChatImageAttachmentService ImageAttachments
-@inject IContextBuilder ContextBuilder
-@inject IProjectService Projects
-@inject IChapterService Chapters
 @inject ILlmProviderService ProviderService
 @inject ITokenCounter TokenCounter
 @inject ChatTokenLimitResolver TokenLimits
@@ -23,6 +18,7 @@
              ProjectId="@ProjectId"
              Surface="ChatTurnSurface.Editor"
              TokenText="@_conversationTokens.Text(ConversationTokenUnitLabel, ConversationTokenLimit)"
+             LoadContext="InspectContextAsync"
              TokenTitle="@_conversationTokens.Title(ConversationTokenTitleLabel, ConversationTokenLimit, ActiveModelId)"
              ShowTokenResetSuggestion="@_conversationTokens.ShouldSuggestReset(ConversationTokenLimit)"
              Loading="@_loading"
@@ -149,7 +145,7 @@
     private List<ContestBatch> _contestBatches = [];
     private List<LlmProvider> _providers = [];
     private string? _pendingUserText;
-    private string _systemPrompt = string.Empty;
+    private ContextAssembly? _context;
     private ChatTranscriptTokenCount _conversationTokens = ChatTranscriptTokenCount.Empty;
     private readonly ChatTurnUpdateBatch _turnUpdates = new();
     private bool _contestEnabled;
@@ -235,7 +231,7 @@
                     }
                     else
                     {
-                        await RefreshSystemPromptAsync(cts.Token);
+                        await RefreshContextAsync(cts.Token);
                         UpdateConversationTokenCount();
                     }
                 }
@@ -294,7 +290,7 @@
         _chatSelection = null;
         _selectedProviderId = null;
         _activeTurnModel = null;
-        _systemPrompt = string.Empty;
+        _context = null;
         _conversationTokens = ChatTranscriptTokenCount.Empty;
         _running = false;
         _loading = true;
@@ -330,7 +326,7 @@
             _contestProviderSlot1Id = contestSettings.ProviderSlot1Id;
             _contestProviderSlot2Id = contestSettings.ProviderSlot2Id;
             _contestProviderSlot3Id = contestSettings.ProviderSlot3Id;
-            await RefreshSystemPromptAsync(cancellationToken);
+            await RefreshContextAsync(cancellationToken);
             await LoadContestBatchesAsync(cancellationToken);
             var activeTurn = ChatTurns.GetActiveTurn(ProjectId);
             RebuildRenderable(activeTurn?.StartedAtUtc);
@@ -494,7 +490,7 @@
         {
             await TryRunPostToolUiRefreshAsync("final prompt refresh", async () =>
             {
-                await RefreshSystemPromptAsync();
+                await RefreshContextAsync();
                 UpdateConversationTokenCount();
             });
             RequestScroll();
@@ -658,7 +654,7 @@
                 {
                     if (OnWorkspaceChanged.HasDelegate)
                         await OnWorkspaceChanged.InvokeAsync();
-                    await RefreshSystemPromptAsync();
+                    await RefreshContextAsync();
                     UpdateConversationTokenCount();
                     StateHasChanged();
                 });
@@ -671,7 +667,7 @@
                         await OnWorkspaceMutated.InvokeAsync(mutation);
                     else if (OnWorkspaceChanged.HasDelegate)
                         await OnWorkspaceChanged.InvokeAsync();
-                    await RefreshSystemPromptAsync();
+                    await RefreshContextAsync();
                     UpdateConversationTokenCount();
                     StateHasChanged();
                 });
@@ -818,7 +814,7 @@
             : bool.TryParse(args.Value?.ToString(), out var parsed) && parsed;
         _contestEnabled = enabled;
         await Chat.SetContestModeEnabledAsync(ProjectId, enabled);
-        await RefreshSystemPromptAsync();
+        await RefreshContextAsync();
         UpdateConversationTokenCount();
     }
 
@@ -992,27 +988,20 @@
             message => message,
             _live,
             _pendingUserText,
-            systemPrompt: _systemPrompt);
+            systemPrompt: _context?.Assemble());
     }
 
-    private async Task RefreshSystemPromptAsync(CancellationToken cancellationToken = default)
+    private async Task RefreshContextAsync(CancellationToken cancellationToken = default)
     {
-        _systemPrompt = string.Empty;
-        var project = await Projects.GetByIdAsync(ProjectId, cancellationToken);
-        if (project is null) return;
+        _context = await Chat.GetContextAsync(ProjectId, CurrentChapterId, ContentTarget, cancellationToken);
+    }
 
-        Chapter? currentChapter = null;
-        if (CurrentChapterId is { } chapterId)
-        {
-            currentChapter = await Chapters.GetAsync(chapterId, cancellationToken);
-            if (currentChapter is null || currentChapter.ProjectId != ProjectId)
-                currentChapter = null;
-        }
-
-        var assembly = await ContextBuilder.BuildAsync(
-            new ContextBuildRequest(project, currentChapter),
-            cancellationToken);
-        _systemPrompt = assembly.Assemble();
+    private async Task<ContextAssembly> InspectContextAsync(CancellationToken cancellationToken)
+    {
+        await RefreshContextAsync(cancellationToken);
+        UpdateConversationTokenCount();
+        StateHasChanged();
+        return _context!;
     }
 
     private static ChatToolProgress ToChatToolProgress(EditorRevisionJobProgress progress) => new()

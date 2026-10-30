@@ -1,3 +1,4 @@
+using Lorekeeper.Context;
 using Lorekeeper.Models;
 using Lorekeeper.Llm;
 
@@ -8,6 +9,7 @@ public interface IVoiceService
     Task<VoiceConversation> GetOrCreateAsync(Guid projectId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<VoiceMessage>> LoadMessagesAsync(Guid conversationId, CancellationToken cancellationToken = default);
     Task<ChatProviderAvailability> GetChatProviderAvailabilityAsync(Guid projectId, CancellationToken cancellationToken = default);
+    Task<ContextAssembly> GetContextAsync(Guid projectId, CancellationToken cancellationToken = default);
     Task SetSelectedProviderAsync(Guid projectId, int? providerId, CancellationToken cancellationToken = default);
     IAsyncEnumerable<VoiceTurnUpdate> SendAsync(
         Guid projectId,
