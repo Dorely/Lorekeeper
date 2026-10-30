@@ -69,10 +69,6 @@ public sealed class WorldTools(
     {
         var tools = new List<AITool>
         {
-            AIFunctionFactory.Create((int? pageNumber = null) => ReadBriefAsync(context, pageNumber),
-                "read_world_brief", "Read the current World Brief and revision with pagination. The Brief is already in context at turn start; read it after a revision conflict."),
-            AIFunctionFactory.Create((long expectedRevision, string content) => UpdateBriefAsync(context, expectedRevision, content),
-                "update_world_brief", "Save the complete free-form World Brief at its current revision; empty content clears it. Write only approved canon as present truth, keep it a concise synthesis, and preserve unrelated established context. Returns the new revision."),
             AIFunctionFactory.Create((int? pageNumber = null) => ReadWorkingNotesAsync(context, pageNumber),
                 "read_world_working_notes", "Read the World Working Notes and their revision with pagination. The notes are already in context at turn start; read them after a revision conflict."),
             AIFunctionFactory.Create((long expectedRevision, string notes) => UpdateWorkingNotesAsync(context, expectedRevision, notes),
@@ -144,22 +140,6 @@ public sealed class WorldTools(
 
         return tools;
     }
-
-    private async Task<string> ReadBriefAsync(WorldToolContext context, int? page)
-    {
-        var brief = await briefs.GetAsync(context.ProjectId);
-        return AgentPayloadPaginator.SerializePage(
-            new JsonObject { ["projectId"] = context.ProjectId, ["revision"] = brief.Revision },
-            new JsonObject { ["content"] = brief.Content }, "read_world_brief", new(), page);
-    }
-
-    private Task<string> UpdateBriefAsync(WorldToolContext context, long expectedRevision, string content) =>
-        fence.ExecuteAsync(new AuthoringFenceRequest(context.ProjectId, [], "World Brief edit"), async (_, token) =>
-        {
-            var updated = await briefs.UpdateAsync(context.ProjectId, expectedRevision, content, token);
-            if (updated.Revision != expectedRevision) context.OnMutated();
-            return JsonSerializer.Serialize(new { updated.ProjectId, updated.Revision });
-        });
 
     private async Task<string> ReadWorkingNotesAsync(WorldToolContext context, int? page)
     {

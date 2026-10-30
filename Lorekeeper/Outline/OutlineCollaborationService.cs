@@ -560,7 +560,7 @@ Entity conventions:
             brief,
             SystemPromptAgentRole.Outline,
             CollaborationOperatingRules,
-            WorkingContext: context, WorldBrief: (await worldBriefs.GetAsync(project.Id, cancellationToken)).Content));
+            WorkingContext: context, WorldBrief: await worldBriefs.GetAsync(project.Id, cancellationToken)));
         var referenceManifest = ProjectReferenceManifestFormatter.Format(
             await projectReferences.ListReferenceManifestsAsync(project.Id, cancellationToken));
         var layout = new ContextAssembly(prompt.Sections.Select(ContextBuilder.ToContextItem).ToList())

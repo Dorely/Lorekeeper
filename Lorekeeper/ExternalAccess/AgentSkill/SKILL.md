@@ -15,7 +15,7 @@ Continue one task across surfaces by passing its workId to subsequent workspace 
 
 ## Choose the owning surface
 
-- **Outline:** project direction, Book Brief, acts/chapters, beats, canon, facts, relationships, and material chapter associations. Discover existing records before creating them. Use arbitrary project entity types for concepts that do not fit Character or Location.
+- **Outline:** project direction, Book Brief, World Brief, acts/chapters, beats, canon, facts, relationships, and material chapter associations. Discover existing records before creating them. Use arbitrary project entity types for concepts that do not fit Character or Location.
 - **Editor:** semantic Core/release manuscript edits, annotations, styles, Figures, Designed Pages, and layout. Core is shared source; a release is an explicit override target. Read the manuscript and styles before editing.
 - **World:** World Brief, Working Notes, source research, and canon development. Brief/canon are established state; notes hold proposals and uncertainty. Search evidence is not automatically canon.
 - **Images:** existing artwork, canonical entity associations, generation/editing, and inspection. Creating an asset and attaching or placing it are distinct operations. Inspect generated/edited pixels before use.

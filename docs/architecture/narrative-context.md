@@ -322,7 +322,8 @@ web candidate can be promoted into manual ingest, preserving its URL, hash,
 extraction, and discovery provenance.
 
 World Brief is a project-owned free-form Markdown document, initially empty,
-maintained primarily in World. IWorldBriefService owns revision-checked updates
+maintained primarily in World and also editable by the Outline and Core Editor
+assistants. IWorldBriefService owns revision-checked updates
 for both tools and manual editing. Its text is protected context across assistants,
 revision workers, and contest captures, and is included in indexed project profiles
 and origin-qualified reference profile reads. Reference reads retain their source

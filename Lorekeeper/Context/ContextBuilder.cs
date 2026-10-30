@@ -53,7 +53,7 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
             brief,
             RoleFor(request.Purpose),
             assistantWorkflow,
-            currentChapter, WorldBrief: (await worldBriefs.GetAsync(project.Id, cancellationToken)).Content, ExternalWorkspace: request.ExternalWorkspace));
+            currentChapter, WorldBrief: await worldBriefs.GetAsync(project.Id, cancellationToken), ExternalWorkspace: request.ExternalWorkspace));
         var items = composition.Sections.Select(ToContextItem).ToList();
         if (request.Purpose == ContextBuildPurpose.Editor && !project.ContestModeEnabled)
         {
@@ -115,7 +115,7 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
                 Key: EditorContextKeys.WorldWorkingNotes,
                 Kind: ContextItemKind.WorldWorkingNotes,
                 Label: "World Working Notes (World assistant only; not canon)",
-                Body: $"World Brief revision: {world.Revision}\nWorking Notes revision: {world.WorkingNotesRevision}\n\n"
+                Body: $"Working Notes revision: {world.WorkingNotesRevision}\n\n"
                     + (string.IsNullOrWhiteSpace(world.WorkingNotes) ? "(no working notes yet)" : world.WorkingNotes.Trim()),
                 IsEnabled: true,
                 IsRemovable: false,

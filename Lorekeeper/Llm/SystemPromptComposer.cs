@@ -50,7 +50,7 @@ public sealed record SystemPromptComposeRequest(
     Chapter? ActiveChapter = null,
     IReadOnlyList<SystemPromptSourceSection>? WorkingContext = null,
     IReadOnlyCollection<PublicationEditionFormat>? PublicationFormats = null,
-    string WorldBrief = "",
+    WorldBrief? WorldBrief = null,
     bool ExternalWorkspace = false);
 
 public sealed record SystemPromptComposition(IReadOnlyList<SystemPromptSection> Sections);
@@ -143,7 +143,7 @@ public sealed class SystemPromptComposer(
                 "world-brief",
                 SystemPromptSectionKind.WorldBrief,
                 "World Brief",
-                string.IsNullOrWhiteSpace(request.WorldBrief) ? "No World Brief has been supplied." : request.WorldBrief,
+                FormatWorldBrief(request.WorldBrief),
                 IsUserOwned: true),
         ]);
 
@@ -281,6 +281,11 @@ public sealed class SystemPromptComposer(
             {{autonomyRule}}
             """;
     }
+
+    // The revision travels with the text so every assistant holding update_world_brief can save without a readback.
+    private static string FormatWorldBrief(WorldBrief? brief) =>
+        $"Revision: {brief?.Revision ?? 0}\n\n"
+        + (string.IsNullOrWhiteSpace(brief?.Content) ? "No World Brief has been supplied." : brief.Content);
 
     private static string ActivePageGuidanceFor(Chapter? chapter)
     {

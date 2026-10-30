@@ -94,6 +94,9 @@ World briefs and guarded research; image assets and durable jobs; voice samples
 and profiles; and Core/release publication, covers, sections, readiness and
 artifacts. Provider administration, credentials, arbitrary files/SQL, migrations,
 remote-history commands, project deletion and history restoration are excluded.
+`update_world_brief` saves the World Brief from Outline, Editor, or World;
+Working Notes saves are accepted only on World and are rejected elsewhere with
+the corrective field message.
 
 Mutations require a UUID mutation ID. The authoring fence flushes registered
 writers before the project lease and database writer. Nested owning services

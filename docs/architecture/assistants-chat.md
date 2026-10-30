@@ -434,8 +434,8 @@ the process-lifetime Undo/Redo history described by the manuscript chapter.
 Outline is structural planning and canon. Its automatic snapshot includes
 Project Guidance, Book Brief, structure-only format guidance, acts, chapters,
 synopses, beats, facts, chapter/beat entity associations, entity/source
-inventories, and canonical-source distinctions. It mutates Book Brief, outline,
-entities, relationships, and facts; it may read chapter bodies only for focused
+inventories, and canonical-source distinctions. It mutates Book Brief, World
+Brief, outline, entities, relationships, and facts; it may read chapter bodies only for focused
 reconciliation. It has no manuscript, Figure, Designed Page, page-setup, or
 publication geometry mutation tools. Its only image workflow creates a
 geometry-free canonical appearance candidate and explicitly associates the
@@ -446,9 +446,10 @@ chapter's full `agent-manuscript-v4` projection and versioned named-style
 definitions automatically and can read
 or mutate the outline, canon, manuscript, annotations, Figures, Designed Pages,
 styles, composition, page setup, and image workflows appropriate to the
-protected `EditorContentTarget`. The conversation is project-scoped, not
-chapter-scoped. In release-content mode the target is fixed; outline/canon and
-unsafe shared-style mutations are omitted. Page and canvas previews are the
+protected `EditorContentTarget`. In Core mode it also edits the World Brief, but
+only when the user asks for or approves a specific change. The conversation is project-scoped, not
+chapter-scoped. In release-content mode the target is fixed; outline/canon, World
+Brief, and unsafe shared-style mutations are omitted. Page and canvas previews are the
 visual verification gates for pagination and composition work. When Review Edits
 is enabled, Editor also receives a protected compact summary of pending targets
 and read-only `list_pending_review_changes` and `read_pending_review_diff` tools.
@@ -477,10 +478,12 @@ entities and cached sources. Each editor grows with its text inside a
 scrolling column beside the shared Outline entity list, which refreshes with
 World activity. Search/fetch security stays in research services.
 World maintains the free-form World Brief through read_world_brief and
-update_world_brief, and its Working Notes through read_world_working_notes and
+update_world_brief, which `OutlineCollaborationTools` shares with Outline and Core
+Editor, and its Working Notes through the World-only read_world_working_notes and
 update_world_working_notes, each with its own exact revision and the shared
-authoring mutation fence. World context carries both texts with their revisions
-plus a Project Entity Inventory, so saves need no readback. The author owns
+authoring mutation fence. Every assistant's protected World Brief section carries
+the brief's revision, and World context adds the notes with their revision plus a
+Project Entity Inventory, so saves need no readback. The author owns
 invention: direct build/edit requests authorize saves, while proposals, open
 questions, and contradictions stay in chat or Working Notes until approved.
 Saved Brief text and entity data read as present canon, without status markers or

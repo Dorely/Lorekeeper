@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Lorekeeper.Authoring;
 using Lorekeeper.Chapters;
 using Lorekeeper.Composition;
 using Lorekeeper.Context;
@@ -92,7 +93,7 @@ public sealed class OutlineCollaborationContext(
 /// without ambient state.
 /// </summary>
 public sealed class OutlineCollaborationTools(
-IAppDatabaseOperationFactory database, IActService acts, IChapterService chapters, IEntityService entities, IEntityTypeService entityTypes, IProjectFactService projectFacts, IEntityRelationContextService entityRelations, IProjectSearchService projectSearch, IEntityVisualExampleService entityVisualExamples, IProjectImageService projectImages, IManuscriptService manuscripts, IBookBriefService bookBriefs, IBookFormatGuidanceService formatGuidance, IReferenceVisualService referenceVisuals, IAgentProjectImageWorkflow? imageWorkflow = null, IImageProviderService? imageProviders = null)
+IAppDatabaseOperationFactory database, IActService acts, IChapterService chapters, IEntityService entities, IEntityTypeService entityTypes, IProjectFactService projectFacts, IEntityRelationContextService entityRelations, IProjectSearchService projectSearch, IEntityVisualExampleService entityVisualExamples, IProjectImageService projectImages, IManuscriptService manuscripts, IBookBriefService bookBriefs, IWorldBriefService worldBriefs, IAuthoringMutationFence fence, IBookFormatGuidanceService formatGuidance, IReferenceVisualService referenceVisuals, IAgentProjectImageWorkflow? imageWorkflow = null, IImageProviderService? imageProviders = null)
 {
     private const string UnassignedSentinel = "unassigned";
     /// <summary>Canonical entity type for chapter-scoped beats.</summary>
@@ -105,10 +106,12 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
         "reorder_acts", "reorder_chapters",
         "list_entity_types", "create_entity", "update_entity", "delete_entity",
         "reorder_entities", "link_entities", "read_book_format_guidance", "update_book_brief",
+        "read_world_brief", "update_world_brief",
     ];
 
     private static readonly HashSet<string> WorldSharedToolNames =
     [
+        "read_world_brief", "update_world_brief",
         "list_entity_types", "list_search_sources", "read_project_source", "search_project",
         "list_reference_visuals", "read_reference_visual",
         "list_ingested_sources", "list_entities", "search_entities",
@@ -233,6 +236,12 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
                 description: "Read the outline as structured JSON with ids, ordering, projectFacts, chapter beat counts, and current persisted state. The outline text is already in the editor Context Feed; use this for mutations, current-state verification, or missing/insufficient feed context."),
 
             CreateBookBriefUpdateTool(context),
+
+            AIFunctionFactory.Create((int? pageNumber = null) => ReadWorldBriefAsync(context, pageNumber),
+                "read_world_brief", "Read the current World Brief and revision with pagination. The Brief and its revision are already in context at turn start; read it after a revision conflict."),
+
+            AIFunctionFactory.Create((long expectedRevision, string content) => UpdateWorldBriefAsync(context, expectedRevision, content),
+                "update_world_brief", "Save the complete free-form World Brief at its current revision; empty content clears it. Write only approved canon as present truth, keep it a concise synthesis, and preserve unrelated established context. Returns the new revision."),
 
             AIFunctionFactory.Create(
                 method: (Guid[] sourceIds, bool explicitUserRequest = false) =>
@@ -398,6 +407,22 @@ IAppDatabaseOperationFactory database, IActService acts, IChapterService chapter
             description: "Read compact, paginated genre-aware structural recommendations derived from the current Book Brief. Set includePublicationConstraints=true only when the user explicitly asks how the outline should adapt to publication formats."));
         return tools;
     }
+
+    private async Task<string> ReadWorldBriefAsync(OutlineCollaborationContext context, int? page)
+    {
+        var brief = await worldBriefs.GetAsync(context.ProjectId);
+        return AgentPayloadPaginator.SerializePage(
+            new JsonObject { ["projectId"] = context.ProjectId, ["revision"] = brief.Revision },
+            new JsonObject { ["content"] = brief.Content }, "read_world_brief", new(), page);
+    }
+
+    private Task<string> UpdateWorldBriefAsync(OutlineCollaborationContext context, long expectedRevision, string content) =>
+        fence.ExecuteAsync(new AuthoringFenceRequest(context.ProjectId, [], "World Brief edit"), async (_, token) =>
+        {
+            var updated = await worldBriefs.UpdateAsync(context.ProjectId, expectedRevision, content, token);
+            if (updated.Revision != expectedRevision) context.OnMutated();
+            return JsonSerializer.Serialize(new { updated.ProjectId, updated.Revision });
+        });
 
     private async Task<string> ReadBookFormatGuidanceAsync(
         OutlineCollaborationContext context,

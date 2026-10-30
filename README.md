@@ -351,7 +351,8 @@ technical map.
   world building works without a search provider. OpenAI account models search the
   web with their built-in search; other models need a SerpApi or Brave provider.
   The brief becomes persistent project context for all six assistants and revision
-  work, and is preserved in full/non-structural archives and version history.
+  work. The Outline and Editor assistants can also update it when you ask, and it
+  is preserved in full/non-structural archives and version history.
   Fiction and nonfiction use the same brief name with content suited to the book.
 
 </details>

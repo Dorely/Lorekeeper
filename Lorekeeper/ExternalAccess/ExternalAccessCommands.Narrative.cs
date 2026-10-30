@@ -2,6 +2,7 @@ using System.Text.Json;
 using Lorekeeper.Chapters;
 using Lorekeeper.Context;
 using Lorekeeper.Manuscripts;
+using Lorekeeper.Models;
 using Lorekeeper.Outline;
 using Lorekeeper.Projects;
 using Lorekeeper.Persistence;
@@ -88,6 +89,8 @@ internal sealed partial class ExternalAccessCommands
 
     internal async Task<object> SaveWorldAsync(WorldWriteRequest input, CancellationToken ct)
     {
+        if (input.WorkingNotes && Workspace!.Surface != "World")
+            throw new CorrectableInputException("workingNotes: Working Notes belong to the World surface. Pass workingNotes=false to save the World Brief here, or open a World workspace to save Working Notes.");
         var value = input.WorkingNotes
             ? await Service<IWorldBriefService>().UpdateWorkingNotesAsync(input.ProjectId, input.ExpectedRevision, input.Content, ct)
             : await Service<IWorldBriefService>().UpdateAsync(input.ProjectId, input.ExpectedRevision, input.Content, ct);
