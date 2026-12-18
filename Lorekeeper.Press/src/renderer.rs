@@ -832,7 +832,27 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
             key.update(digest);
         }
         ensure_not_cancelled(job_root)?;
-        let output = serde_json::json!({"schema":"resolved-book-v1","key":hex_hash(&key.finalize()),"faces":faces,
+        let paths = press_engine::screen::paths(book.iter().chain(&front).chain(&covers))
+            .map_err(|message| resolve_error(Diagnostic::error("PRESS_OUTLINE_FAILED", message)))?;
+        let art = book
+            .iter()
+            .map(|page| {
+                page.layout()
+                    .images
+                    .iter()
+                    .map(|image| {
+                        let source = &decoded_assets[&image.asset_id];
+                        press_engine::resolved::image_matrix(image, source.width, source.height)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let assets = request
+            .assets
+            .iter()
+            .map(|a| (&a.id, &a.sha256))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let output = serde_json::json!({"schema":"resolved-book-v1","paths":paths,"imageMatrices":art,"assets":assets,"key":hex_hash(&key.finalize()),"faces":faces,
             "pages":book,"covers":covers,"front":front,"bleed":bleed,"pageMap":layout.page_map});
         serde_json::to_writer(std::io::stdout().lock(), &output)
             .map_err(|e| io_failure(e.into()))?;

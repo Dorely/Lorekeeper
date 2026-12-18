@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Whole book · Press study</title>
+  <style>
+    body {
+      background: #e8ecea;
+      font:
+        15px "Segoe UI",
+        sans-serif;
+      color: #24342e;
+      margin: 0;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      background: white;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 24px;
+      padding: 18px 4vw;
+    }
+    a {
+      color: #165950;
+    }
+    output {
+      margin-left: auto;
+    }
+    section {
+      margin: 24px auto;
+      scroll-margin-top: 82px;
+      width: fit-content;
+    }
+    canvas {
+      background: white;
+      box-shadow: 0 3px 18px #0001;
+      max-width: 94vw;
+    }
+    section span,
+    section a:not(:focus) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+  </style>
+  <header>
+    <strong>Press proof</strong>
+    <a href="/proof?sample=rich">Tables and notes</a>
+    <a href="/proof?sample=book">Book</a>
+    <a href="/proof?sample=custom">Project font</a>
+    <output>Composing…</output>
+    <a download>Matching PDF</a>
+  </header>
+  <main></main>
+  <script type="module" src="/proof.mjs"></script>
+</html>

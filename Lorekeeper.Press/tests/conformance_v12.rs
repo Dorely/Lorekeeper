@@ -93,11 +93,14 @@ fn compare_positions(book: &Value, path: &Path) {
     let pdf = Document::load(path).unwrap();
     let pages = book["pages"].as_array().unwrap();
     assert_eq!(pages.len(), pdf.get_pages().len());
-    for (page, id) in pages.iter().zip(pdf.get_pages().into_values()) {
+    for (number, (page, id)) in pages.iter().zip(pdf.get_pages().into_values()).enumerate() {
         let commands = lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap();
         let mut positions = Vec::new();
         let mut shown = 0;
         let mut images = 0;
+        let mut matrices = Vec::new();
+        let mut replacements = 0;
+        let mut transform = None;
         for op in commands.operations {
             match op.operator.as_str() {
                 "Tm" => positions.push((
@@ -108,11 +111,39 @@ fn compare_positions(book: &Value, path: &Path) {
                     assert_ne!(op.operands[0].as_str().unwrap(), [0, 0]);
                     shown += 1;
                 }
-                "Do" => images += 1,
+                "cm" => {
+                    transform = Some(
+                        op.operands
+                            .iter()
+                            .map(|o| o.as_float().unwrap())
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                "Do" => {
+                    images += 1;
+                    matrices.push(transform.take().unwrap());
+                }
+                "BDC" if op.operands[1].as_dict().is_ok_and(|d| d.has(b"ActualText")) => {
+                    replacements += 1
+                }
                 _ => {}
             }
         }
         assert_eq!(images, page["layout"]["images"].as_array().unwrap().len());
+        for (matrix, expected) in matrices
+            .iter()
+            .zip(book["imageMatrices"][number].as_array().unwrap())
+        {
+            for (i, actual) in matrix.iter().enumerate() {
+                assert!((*actual as f64 - expected[i].as_f64().unwrap()).abs() < 0.001);
+            }
+        }
+        if page["layout"]["lines"].as_array().unwrap().iter().any(|l| {
+            let text = l["text"].as_str().unwrap();
+            text.contains("small caps") || text.contains("x\u{301}")
+        }) {
+            assert!(replacements > 0);
+        }
         let mut expected = page["lines"]
             .as_array()
             .unwrap()
@@ -135,6 +166,30 @@ fn compare_positions(book: &Value, path: &Path) {
             assert!((x - a).abs() <= 0.001 && (y - b).abs() <= 0.001);
         }
     }
+}
+
+#[test]
+fn resolved_clusters_preserve_ligatures_and_combining_marks() {
+    let mut job = PreparedJob::new("generic-digital-pdf-v1");
+    job.request["document"]["sections"][0]["chapters"][0]["blocks"][1]["content"] = json!([{
+        "type":"Text","text":"office office x\u{301} x","marks":[]
+    }]);
+    job.write_request();
+    let book = proof(&job);
+    let glyphs = book["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["lines"].as_array().unwrap())
+        .flat_map(|l| l.as_array().unwrap())
+        .flat_map(|r| r["glyphs"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        glyphs
+            .iter()
+            .any(|g| g["end"].as_u64().unwrap() > g["start"].as_u64().unwrap() + 1)
+    );
+    compare_positions(&book, &job.artifact(&response(&job.render()), "book-pdf"));
 }
 
 #[test]

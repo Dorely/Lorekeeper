@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The last crossing · Press study</title>
+    <style>
+      @font-face {
+        font-family: Lora;
+        src: url(/body.ttf);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        font:
+          14px "Segoe UI",
+          sans-serif;
+        color: #242f30;
+        background: #e8ecea;
+        --teal: #165950;
+      }
+      body {
+        margin: 0;
+      }
+      header,
+      footer,
+      nav,
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      header,
+      footer {
+        padding: 14px 4vw;
+        background: #fbfcfa;
+        border-bottom: 1px solid #d5dcd7;
+        flex-wrap: wrap;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+      }
+      h1 {
+        font:
+          19px Lora,
+          Georgia,
+          serif;
+        margin: 0;
+      }
+      small {
+        display: block;
+        color: #596966;
+        font-size: 12px;
+        line-height: 1.65;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        cursor: pointer;
+        border: 1px solid #cdd5cf;
+        padding: 7px 12px;
+        border-radius: 6px;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button:hover:enabled {
+        background: #e1efea;
+        color: #133c36;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #e99742;
+      }
+      button[aria-pressed="true"],
+      #export {
+        background: var(--teal);
+        color: white;
+        border-color: transparent;
+      }
+      nav {
+        background: #edf0ed;
+        border-radius: 9px;
+        padding: 4px;
+        gap: 2px;
+      }
+      nav button {
+        border: none;
+      }
+      footer {
+        position: fixed;
+        bottom: 0;
+        width: 100%;
+        border-top: 1px solid #d3dbd6;
+        padding-block: 10px;
+        z-index: 3;
+        font-size: 13px;
+      }
+      main {
+        padding: 34px 16px 98px;
+        display: grid;
+        justify-items: center;
+        gap: 18px;
+      }
+      .paper {
+        background: white;
+        box-shadow:
+          0 2px 4px #10291e0a,
+          0 14px 40px #10291e12;
+        border-radius: 2px;
+      }
+      #source {
+        width: min(746px, 95vw);
+        padding: clamp(26px, 6vw, 74px);
+        min-height: 74vh;
+      }
+      .ProseMirror,
+      textarea {
+        font:
+          18px/1.78 Lora,
+          Georgia,
+          serif;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        outline: none;
+        color: #1d2420;
+      }
+      textarea {
+        width: 100%;
+        min-height: 70vh;
+        border: 0;
+        resize: vertical;
+      }
+      p {
+        margin: 0 0 1em;
+      }
+      #sheet {
+        position: relative;
+        cursor: text;
+        touch-action: none;
+      }
+      canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      body.typeset #source {
+        contain: strict;
+        position: fixed;
+        left: 0;
+        top: 0;
+        opacity: 0;
+        pointer-events: none;
+        width: 1px;
+        height: 1px;
+        min-height: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+      body:not(.typeset) #sheet,
+      body:not(.typeset) #paging {
+        display: none;
+      }
+      body.typeset #source .ProseMirror {
+        width: 550px;
+      }
+      body.typeset #source p {
+        margin: 0;
+        line-height: 14px;
+        white-space: pre;
+        contain: layout style paint;
+      }
+      body.typeset #source * {
+        font: 12px/1 sans-serif;
+        min-height: 0;
+      }
+      #echo {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 2;
+        pointer-events: none;
+        background: #ffefb9;
+        color: #223128;
+        font: 16px Lora;
+        max-width: 20em;
+      }
+      #message {
+        font-size: 13px;
+        color: #614014;
+        max-width: 95vw;
+      }
+      #message:empty {
+        display: none;
+      }
+      #status {
+        color: var(--teal);
+      }
+      #page {
+        min-width: 54px;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+      @media (max-width: 740px) {
+        header,
+        footer {
+          padding: 10px;
+          gap: 6px;
+        }
+        header h1 {
+          font-size: 16px;
+        }
+        button,
+        select {
+          padding: 6px 9px;
+        }
+        main {
+          justify-items: start;
+        }
+        footer {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>The last crossing</h1>
+        <small id="engine">Press study · Local draft</small>
+      </div>
+      <nav aria-label="Writing mode">
+        <button id="manuscript" aria-pressed="true">Manuscript</button
+        ><button id="typeset" aria-pressed="false">Typeset</button>
+      </nav>
+      <div class="row">
+        <button id="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button
+        ><button id="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button
+        ><button id="export" disabled>Export PDF</button>
+      </div>
+    </header>
+    <main>
+      <div id="message" role="alert"></div>
+      <div class="paper" id="source"></div>
+      <div class="paper" id="sheet" aria-hidden="true">
+        <canvas id="ink"></canvas><canvas id="selection"></canvas>
+      </div>
+      <span id="echo" aria-hidden="true"></span>
+    </main>
+    <footer>
+      <div>
+        <span id="status">Preparing pages…</span> · <span id="words"></span
+        ><small>Sample only · Closing this tab discards edits</small>
+      </div>
+      <div class="row" id="paging">
+        <button id="prev" aria-label="Previous page">←</button><span id="page"></span
+        ><button id="next" aria-label="Next page">→</button>
+        <select id="zoom" aria-label="Zoom">
+          <option value="1">75%</option>
+          <option value="1.333333" selected>100%</option>
+          <option value="1.666667">125%</option>
+          <option value="2">150%</option>
+        </select>
+      </div>
+    </footer>
+    <script type="module" src="/editor.mjs"></script>
+  </body>
+</html>

@@ -18,6 +18,10 @@ licensed PDF software. Everything stays in one project on your own computer.
 
 https://github.com/user-attachments/assets/64498034-7feb-4a12-a66c-748eeffa59f9
 
+The [interactive typesetting study](tools/typesetting/README.md) lets developers
+try free-flow Manuscript and paginated Typeset on disposable sample text.
+The installed editor and saved project format are unchanged.
+
 The 90-second [trailer](media/trailer/README.md) is one live end-to-end run in a
 synthetic project, from premise to prepared book files, with captions,
 provenance, and a reproducible export recipe.

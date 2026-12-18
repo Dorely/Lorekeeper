@@ -133,3 +133,7 @@ Keep the same font scope for `font::subset_for_resolved` and
 `pdf::render_resolved`. Missing subset entries fail encoding. The wrapper
 `render_pages` resolves its pages on entry. The bundled inspector requires
 a native target. Composition and encoding also build for wasm32.
+Use `screen::paths` within the same font scope for 1000-unit vector paths
+and `resolved::image_matrix` for a unit image inside a clipped, rotated
+frame. A path key combines the serialized face name and source glyph ID,
+separated by a hyphen. Treat the paths as private job data.

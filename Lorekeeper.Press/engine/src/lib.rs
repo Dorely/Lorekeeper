@@ -9,3 +9,4 @@ pub mod pdf;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod job;
 pub mod resolved;
+pub mod screen;

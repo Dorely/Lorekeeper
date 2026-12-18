@@ -53,7 +53,9 @@ or recovery, or when a narrower selection cannot establish safety.
 
 For the current full run, use `dotnet build Lorekeeper.sln`, run
 `dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj`, and run the semantic
-editor and Press commands below. Include any new runtime's checks when adopted.
+editor and Press commands below. For changes to the interactive study also
+follow its [locked builds and revision checks](../../tools/typesetting/README.md).
+Keep browser exercises manual and separately authorized. Include any new runtime's checks when adopted.
 For a release, use the driver's single preflight on the exact version commit.
 It runs the solution build, application tests,
 `tools/distribution/Export-ThirdPartyNotices.ps1 -CheckOnly` and locked Press

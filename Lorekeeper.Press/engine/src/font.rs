@@ -577,12 +577,22 @@ pub fn subset_for_layout(
 }
 
 fn add_glyphs(uses: &mut BTreeMap<u16, Vec<char>>, run: &crate::resolved::Run, text: &str) {
-    for g in &run.glyphs {
-        uses.entry(g.id).or_insert_with(|| {
-            text[g.byte_start as usize..g.byte_end as usize]
-                .chars()
-                .collect()
-        });
+    for cluster in run.glyphs.chunk_by(|a, b| a.byte_start == b.byte_start) {
+        let first = &cluster[0];
+        let source = &text[first.byte_start as usize..first.byte_end as usize];
+        if cluster.len() == 1 {
+            uses.entry(first.id)
+                .or_insert_with(|| source.chars().collect());
+        } else {
+            // Do not map the base letter to an entire combining sequence.
+            // Non-bijective occurrences also carry ActualText in the PDF.
+            let mut chars = source.chars();
+            for glyph in cluster {
+                let ch = chars.next();
+                uses.entry(glyph.id)
+                    .or_insert_with(|| ch.into_iter().collect());
+            }
+        }
     }
 }
 

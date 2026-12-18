@@ -3,7 +3,8 @@
 **Status** — Phases 1 and 2 are complete. The [document decision and migration plan](decisions/0004-manuscript-format.md)
 select constrained XHTML and separate CSS. The current writer remains v7.
 [Independent Press](decisions/0005-independent-press.md) now builds on its own.
-Phase 3, interactive typesetting, is next. See the [architecture map](architecture.md)
+Phase 3 has a [working study and measured results](evidence/interactive-typesetting.md).
+Input accessibility and complex reflow remain open. See the [architecture map](architecture.md)
 for what ships today and [VISION](../VISION.md) for product goals.
 
 The order matters. Prove the book can be represented, typeset and edited before
@@ -78,7 +79,7 @@ costs again before committing to a new format.
 
 ## 2. Independent Press
 
-**Result** — [Press engine 1.0.0](../Lorekeeper.Press/engine/README.md)
+**Phase 2 result** — [Press engine 1.0.0](../Lorekeeper.Press/engine/README.md)
 accepts flow jobs through the library and standalone CLI. Lorekeeper's
 2.2.0 adapter uses the shared compositor and PDF writer for its richer
 book jobs. The [extraction record](decisions/0005-independent-press.md)
@@ -112,10 +113,15 @@ distribution are separate decisions.
 
 ## 3. Interactive typesetting
 
-**This is the decision point for the rewrite.** Today a [chapter preview](../Lorekeeper/Composition/ChapterPreviewService.cs)
-can lay out a chapter outside its book, [Read](../Lorekeeper/Components/Pages/Projects/ChapterReadPreview.razor)
-paints browser text and the [PDF writer](../Lorekeeper.Press/engine/src/pdf.rs) can
-shape text again. Matching font names and CSS cannot establish parity.
+**In progress.** The [study](../tools/typesetting/README.md) supports
+Manuscript and Typeset modes. The [evidence](evidence/interactive-typesetting.md)
+favors ProseMirror and a Wasm worker for interactive prose, with native
+Press for production. Press now resolves source glyphs before encoding.
+The shipping [chapter preview](../Lorekeeper/Composition/ChapterPreviewService.cs)
+and [Read](../Lorekeeper/Components/Pages/Projects/ChapterReadPreview.razor)
+still use their existing paths. The study changes no project data.
+
+### Acceptance criteria
 
 1. Give Press a single immutable page result keyed by document revision,
    effective edition, whole-book context, assets, font bytes and engine version.

@@ -43,10 +43,15 @@ It uses the render job's input, validation and whole-book composition through
 the final cover and link adjustments. It emits private manuscript data on
 stdout. Never log or publish it. The `resolved-book-v1` snapshot contains the
 input/version/font key, face hashes, page map, bleed in points and resolved
-book and cover pages. Asset references require the same validated job.
+book and cover pages. It carries the used glyph outlines in 1000-unit y-up
+coordinates, declared asset hashes and the book image transforms shared
+with PDF drawing. Asset references require the same validated job.
 It neither publishes files nor certifies print readiness. Output conversion,
 flattening and inspection still happen during render. The existing managed
 client continues to use its own preview and layout commands.
+The [interactive study](../../tools/typesetting/README.md) is an isolated
+consumer. See the [comparison](../evidence/interactive-typesetting.md)
+for scope and acceptance limits.
 
 `IPrintArtifactProfileRegistry` and `PrintArtifactProfileRegistry` own the checked-in offline
 print-artifact catalog, immutable registry version/hash, internal profile keys,

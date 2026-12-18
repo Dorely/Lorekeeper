@@ -1,0 +1,71 @@
+# Press interactive study
+
+This is a disposable local editor and a whole-book proof viewer. They share
+[draw.mjs](draw.mjs). The study never opens a Lorekeeper project. It keeps
+edits only in the tab. Use synthetic text. Reloading discards it. There is no
+storage, save acknowledgement or recovery path here.
+
+## Reproduce
+
+From the repository root on Windows with Node 22, rustup and the pinned Rust
+toolchain, run the following commands. The editor supplies the existing locked
+ProseMirror and esbuild packages. Install them before starting the server.
+
+```powershell
+npm ci --prefix tools/semantic-editor
+Push-Location Lorekeeper.Press
+cargo build --locked
+Pop-Location
+Set-Location tools/typesetting
+cargo build --locked --release
+cargo build --locked --release --lib --target wasm32-unknown-unknown
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --release
+node benchmark.mjs 20
+node prepare.mjs
+```
+
+The benchmark uses a persistent native child and a Node worker running the
+browser's Wasm module. It asserts identical digests across runtimes and
+against fresh composition. The preparation script writes scratch jobs,
+snapshots and PDFs for three repository fixtures and two edits under ignored
+`dist/`. It checks that the note and figure move and that recomposing the
+original job returns the original result.
+Both commands use only synthetic data.
+
+With authorization for manual checks, run `node serve.mjs`. Open
+[the study](http://127.0.0.1:47631/) on the same computer. Stop with Ctrl+C
+before reinstalling editor dependencies. The server accepts GET for a fixed
+list of local assets. It has no draft endpoint.
+
+| Path | Exercise |
+|---|---|
+| `/` | Edit paragraphs with ProseMirror. Switch between free flow and Press, drag a selection, use Ctrl+B, Ctrl+I, undo, redo and export. |
+| `/?plain` | Compare a plain textarea with the same hit testing, caret and Press worker. This separate sample has no marks. |
+| `/?long&metrics` | Exercise 80,000 words. The header shows sample count and median/p95 milliseconds for feedback, corrected pages and animation frame intervals. |
+| `/proof?sample=rich#p2` | Inspect the table, note marker and linked footnote. |
+| `/proof?sample=book#p11` | Inspect the wrapped figure, rule, links, mixed text, generated matter and page breaks. |
+| `/proof?sample=custom#p11` | Inspect the same styles with a declared project face. The red square is the conformance fixture's single pixel. |
+
+## Boundaries
+
+The input adapters send transient paragraph spans, including bold and italic.
+They are a projection for this experiment. They do not change the v7 writer or
+the proposed XHTML/CSS contract. Indices are local to one revision. A change
+replaces an interval of paragraphs and invalidates continued work for older
+revisions. One request runs at a time. Newer input coalesces before the next
+batch. The session can return a page containing a given UTF-16 position. It
+requires the current complete revision before encoding its tagged PDF.
+
+[Session](src/lib.rs) resumes on the page containing the previous paragraph
+end. For equal-length replacements with fixed page geometry and text metrics,
+a matching page, line count and baseline after the changed interval permits
+suffix reuse. Structural edits conservatively rebuild the rest. Work yields
+between batches of 24 paragraphs. A single unusually long paragraph can
+still occupy a batch. The editable study has no floats, notes, running matter
+or global numbering. Those dependencies go through complete native book
+composition in the read-only proof. Avoid applying the simple reuse rule to
+them.
+
+See [evidence and remaining checks](../../docs/evidence/interactive-typesetting.md).

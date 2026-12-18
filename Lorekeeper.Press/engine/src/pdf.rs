@@ -791,41 +791,7 @@ where
                     .get(&image.asset_id)
                     .expect("validated image reference");
                 let source = &images[&image.asset_id];
-                let source_width =
-                    source.width as f32 * image.source_width_fraction.clamp(0.01, 1.0);
-                let source_fraction = image.source_width_fraction.clamp(0.01, 1.0);
-                let source_left = image.source_left_fraction.clamp(0.0, 1.0);
-                let width_scale = image.width / source_width;
-                let height_scale = image.height / source.height as f32;
-                let (drawn_width, drawn_height, visible_width) = match image.fit {
-                    LayoutImageFit::Contain => {
-                        let scale = width_scale.min(height_scale);
-                        (
-                            source.width as f32 * scale,
-                            source.height as f32 * scale,
-                            source_width * scale,
-                        )
-                    }
-                    LayoutImageFit::Cover => {
-                        let scale = width_scale.max(height_scale);
-                        (
-                            source.width as f32 * scale,
-                            source.height as f32 * scale,
-                            source_width * scale,
-                        )
-                    }
-                    LayoutImageFit::Stretch => {
-                        (image.width / source_fraction, image.height, image.width)
-                    }
-                };
-                let drawn_x = if source_fraction < 1.0 {
-                    -image.width / 2.0 - drawn_width * source_left
-                } else {
-                    -image.width / 2.0
-                        + (image.width - visible_width) * image.focal_x.clamp(0.0, 1.0)
-                };
-                let drawn_y = -image.height / 2.0
-                    + (image.height - drawn_height) * (1.0 - image.focal_y.clamp(0.0, 1.0));
+                let matrix = resolved::image_matrix(image, source.width, source.height);
                 let name = format!("Im{}", image_ref.get());
                 content.save_state();
                 apply_opacity(&mut content, image.opacity);
@@ -847,7 +813,7 @@ where
                     )
                     .clip_nonzero()
                     .end_path();
-                content.transform([drawn_width, 0.0, 0.0, drawn_height, drawn_x, drawn_y]);
+                content.transform(matrix);
                 content.x_object(Name(name.as_bytes()));
                 content.restore_state();
                 if image_marked {
@@ -917,16 +883,41 @@ where
             ($line_index:expr, $line:expr) => {{
                 let line_index = $line_index;
                 let line = $line;
+                // Case transformations and multi-glyph clusters need the
+                // logical text of this occurrence in addition to shared CIDs.
+                let transformed = !line.runs.is_empty()
+                    && line
+                        .runs
+                        .iter()
+                        .flat_map(|r| r.text.chars())
+                        .ne(line.text.chars());
+                let repeated_cluster = sheets[index].lines[line_index].iter().any(|r| {
+                    r.glyphs
+                        .windows(2)
+                        .any(|pair| pair[0].start == pair[1].start)
+                });
+                let replacement =
+                    !line.artifact && !line.text.is_empty() && (transformed || repeated_cluster);
                 let line_marked = if options.tagged {
                     if let Some(mcid) = tag_maps[index].line_mcids[line_index] {
                         let mut marked = content.begin_marked_content_with_properties(
                             struct_role(line.semantic_role).to_name(),
                         );
-                        marked.properties().identify(mcid);
+                        let mut properties = marked.properties();
+                        properties.identify(mcid);
+                        if replacement {
+                            properties.actual_text(TextStr(&line.text));
+                        }
+                        properties.finish();
                         marked.finish();
                     } else {
                         content.begin_marked_content(Name(b"Artifact"));
                     }
+                    true
+                } else if replacement {
+                    let mut marked = content.begin_marked_content_with_properties(Name(b"Span"));
+                    marked.properties().actual_text(TextStr(&line.text));
+                    marked.finish();
                     true
                 } else {
                     false
