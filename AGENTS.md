@@ -1,5 +1,19 @@
 # Working on Lorekeeper
 
+## Require a clean checkout
+
+- Before starting any task or new feature, check the branch and run
+  `git status --porcelain=v1 --untracked-files=all --ignore-submodules=none`.
+  Begin work only when the command succeeds with no output.
+- If the tree is dirty, stop. Inspect staged and unstaged diffs, untracked
+  files and conflicts without changing anything. Tell the user which files
+  changed and what the changes appear to do. Keep sensitive contents private.
+  Wait for the user to decide what to commit, revert or stash. Do not switch
+  branches, clean up or start the task while waiting.
+- Apply only the user's decision, then check again. Work on `main` unless the
+  user requests another branch. Switch only from a clean tree and confirm
+  the target checkout is clean. If blocked, report why and wait.
+
 ## Start with the task
 
 - Distinguish investigation, planning and implementation. A plan describes
@@ -10,10 +24,6 @@
 - Confirm behavior in source. Trace the affected paths from entry to outcome,
   including persisted and external forms. For substantial work, state the
   intended outcome, risks and verification before editing.
-- Work on the checked-out branch. Inspect status and relevant diffs first.
-  Preserve unrelated work, including untracked files. Ask when ownership or
-  overlapping edits make it unsafe to proceed. Never merge, stash, reset or
-  commit someone else's work as routine preparation.
 
 ## Exercise judgment
 
@@ -67,8 +77,14 @@
 - Review the complete diff, search for stale names and instructions, and run
   `git diff --check`. Verify the final state. Report checks, limitations and
   any unresolved risk without overstating what was exercised.
-- Unless directed otherwise, stage only the completed change, create a focused
-  commit and check status. Leave unrelated edits intact. Report a blocked
-  commit. Do not push, rewrite history, publish or submit without explicit
-  authorization. Follow the [release procedure](docs/architecture/validation-documentation.md#desktop-packaging-and-release-verification)
-  for authorized releases.
+- Commit each feature as soon as it is complete and verified. Stage only its
+  files and review the staged diff. If unrelated changes appear, stop and
+  follow the dirty checkout rule.
+- Push every commit immediately to the corresponding remote branch, including
+  commits the user requested to resolve a dirty checkout. Verify the remote
+  branch matches local HEAD and the checkout is clean before starting more
+  work. If a commit or push fails, preserve the work and report the blocker.
+  Never force-push or rewrite history without explicit authorization.
+- Releases and submissions require separate authorization. For authorized
+  releases, let the [release procedure](docs/architecture/validation-documentation.md#desktop-packaging-and-release-verification)
+  run its preflight between the version commit and push.

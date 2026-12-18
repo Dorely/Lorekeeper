@@ -17,4 +17,4 @@ Local preferences cannot grant permission to run live checks or publish.
   the configured roster. Adding free-tier workers requires user approval.
 - Check for partial work before reassigning a task. Review the combined diff,
   resolve integration issues and verify the final state. The coordinator owns
-  commits and the final report.
+  the clean checkout check, commits, pushes and final report.
