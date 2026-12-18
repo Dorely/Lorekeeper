@@ -1,7 +1,8 @@
 # Lorekeeper modernization
 
-**Status** — Six phases agreed. Implementation has not started. The next task
-is the document study in Phase 1. See the [architecture map](architecture.md)
+**Status** — Phase 1 design is in progress. Review the proposed
+[XHTML and CSS profile](manuscript-profile.md) and its identity tradeoffs
+before implementation. See the [architecture map](architecture.md)
 for what ships today and [VISION](../VISION.md) for product goals.
 
 The order matters. Prove the book can be represented, typeset and edited before
@@ -36,7 +37,7 @@ the explicit break instruction.
 
 ## 1. Document architecture
 
-**Start here.** Trace one ordinary paragraph and one complex chapter from
+Trace one ordinary paragraph and one complex chapter from
 [manuscript v7](../Lorekeeper/Manuscripts/ManuscriptModels.cs) through the
 [codec](../Lorekeeper/Manuscripts/ManuscriptCodec.cs), editor, save, history,
 [assistant projection](../Lorekeeper/Context/AgentManuscriptProjection.cs) and
@@ -45,11 +46,11 @@ Measure raw and compressed size, allocation, load/save time and changed bytes
 for a one-word edit on synthetic short and book-length examples. Separate
 document cost from repeated transfer, receipts, indexing and history work.
 
-- Compare sparse typed blocks with a text-and-ranges representation. Start
-  with plain text for ordinary paragraphs, optional marked runs and explicit
-  variants for lists, tables, notes, figures and designed-page references.
-  Record only meaningful attributes. Avoid making the editor's internal tree,
-  page coordinates or defaults part of the durable format.
+- Evaluate constrained XHTML with embedded semantics and separate CSS against
+  the compact block and plain text alternatives. Use the
+  [draft profile](manuscript-profile.md) to check feature coverage, identity
+  costs and conversion risks. Keep the editor's internal tree and page
+  coordinates out of the durable format.
 - Specify stable block IDs, offset units, Unicode boundaries, split/join rules
   and how edits map comments, citations, review anchors and assistant ranges.
   Preserve nested content and distinguish inherited styles, explicit overrides
