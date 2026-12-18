@@ -18,6 +18,7 @@ fn main() {
                 "{}",
                 serde_json::to_string(&json!({
                     "protocolVersion": 15,
+                    "engineVersion": press_engine::VERSION,
                     "rendererVersion": env!("CARGO_PKG_VERSION"),
                     "printArtifactProfileRegistryVersion": "2026.10.1",
                     "printArtifactProfileRegistrySha256": registry_hash,

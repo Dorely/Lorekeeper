@@ -4,7 +4,15 @@ Last reviewed: 2026-08-27
 
 ## Scope
 
-Lorekeeper Press 2.1.17 targets English/Latin, left-to-right paperback and
+The [independent engine tests](../../Lorekeeper.Press/engine/tests/standalone.rs)
+own neutral job acceptance, resource isolation, cancellation, atomic output
+and raw PDF checks. Engine unit cases also check invalid PDF structures and
+font behavior. The [adapter suite](../../Lorekeeper.Press/tests/conformance_v12.rs)
+owns book conventions, product admission, cover calculations, packaging and
+the two archived paperback examples. The [Phase 2 record](../decisions/0005-independent-press.md)
+separates the technical output checks from publication claims.
+
+The Lorekeeper Press 2.2.0 adapter targets English/Latin, left-to-right paperback and
 hardcover interiors, product-specific cover surfaces, and tagged Digital PDF
 books with front cover page one. Physical print jobs resolve through the
 checked-in registry `2026.10.1`; digital output uses

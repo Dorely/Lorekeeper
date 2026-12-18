@@ -57,7 +57,8 @@ implemented.
   reusable asset before a separate revision-checked placement mutation.
 - Core Book owns shared publication intent. Optional releases inherit it and
   store only explicit product or content differences.
-- Lorekeeper Press is the sole PDF production runtime. Publication claims are
+- The Lorekeeper Press adapter uses the [independent Press engine](../Lorekeeper.Press/engine/README.md)
+  for all PDF production. Publication claims are
   limited to the exact contained renderer, profile, validation, and target
   platform evidence actually exercised.
 - Credentials stay within provider and OAuth persistence boundaries. Secrets,

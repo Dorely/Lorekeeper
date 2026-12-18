@@ -124,11 +124,19 @@ commands from the repository root.
 
 ```powershell
 Push-Location Lorekeeper.Press
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
 Pop-Location
 ```
+
+For independent engine or package changes, also run
+`pwsh -File eng/TestStandalonePress.ps1` with the locked dependencies cached.
+Use `-AllowDirty` to check the current feature before committing. This permits
+Cargo to package the reviewed changes. Keep the clean checkout rule at task
+start. The script builds the source crate outside the app tree, verifies the
+standalone package and renders both examples offline. Use `-Development` for
+a debug binary. Nothing is published.
 
 `dotnet build Lorekeeper.sln` also builds and packages the exact locked native
 runtime through the MSBuild integration. The app verifies its owned manifest at

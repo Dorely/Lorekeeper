@@ -1,6 +1,6 @@
-pub mod font;
+//! Lorekeeper protocol adapter. The separately versioned engine owns typesetting and PDF.
+pub use press_engine::{font, inspect};
 pub mod image;
-pub mod inspect;
 pub mod model;
 pub mod pdf;
 pub mod renderer;

@@ -22,6 +22,22 @@ the exact profile and validation evidence that produced them.
 
 ## Scope and ownership
 
+The Rust workspace has two owners. The outer `lorekeeper-press` package
+is Lorekeeper's protocol v15 adapter. It accepts the app's historical inputs,
+checks vendor descriptors, applies book conventions, resolves physical surfaces
+and controls multi-artifact publication. Its checks supplement the managed
+publication and geometry services below. In this chapter, references to Press
+enforcing book or product rules mean this adapter.
+
+The adapter pins [press-engine 1.0.0](../../Lorekeeper.Press/engine/Cargo.toml).
+The engine has no print registry or application dependency. Its
+[standalone CLI and library](../../Lorekeeper.Press/engine/README.md) accept
+flow job v1. The adapter supplies richer composed pages directly in Rust.
+Both share line measurement, page flow, font and image handling, PDF writing
+and inspection. The standalone CLI has no role in the app's process launch.
+See the [extraction record](../decisions/0005-independent-press.md) for
+contract limits, output changes and verification.
+
 `IPrintArtifactProfileRegistry` and `PrintArtifactProfileRegistry` own the checked-in offline
 print-artifact catalog, immutable registry version/hash, internal profile keys,
 vendor/interior-process/paper-weight-and-thickness/construction/cover-mode
@@ -471,14 +487,18 @@ claim. The original downloadable PDF retains its text, vectors, and evidence.
 |---|---|
 | `Lorekeeper.Press/src/model.rs` | Protocol-v15 request/response, recursive tables/notes, scoped render mode, artifact-profile/cover descriptors, purpose, diagnostics, artifacts, evidence, and layout contracts. |
 | `Lorekeeper.Press/src/renderer.rs` | Containment, validation, deterministic pagination, composition, cover rendering, atomic promotion, progress, and evidence. |
-| `Lorekeeper.Press/src/pdf.rs` | Owned PDF 1.7/1.3 writer, tagged structure, color/bleed/compositing, fonts, images, and barcodes. |
-| `Lorekeeper.Press/src/font.rs` | TTF/OTF validation, shaping, subsetting, widths, embedding, ToUnicode, and glyph outlines. |
-| `Lorekeeper.Press/src/image.rs` | Bounded raster decoding, alpha/color conversion, crop positioning, and total-ink enforcement. |
-| `Lorekeeper.Press/src/inspect.rs` | Independent post-write geometry, font, color, output-intent, transparency, security, annotation, and tagged-PDF inspection. |
+| `Lorekeeper.Press/src/pdf.rs` and `src/image.rs` | Map publication profile, scope and ink to technical PDF and image options. |
+| `Lorekeeper.Press/engine/src/job.rs` and `src/main.rs` in that crate | Standalone flow job, validation, cancellation and atomic file output. |
+| `Lorekeeper.Press/engine/src/flow.rs` and `src/model.rs` in that crate | Shared runs, line wrapping, page geometry, pagination and positioned primitives. |
+| `Lorekeeper.Press/engine/src/pdf.rs` | PDF writer, tagged structure, color/bleed/compositing, fonts, images, and barcodes. |
+| `Lorekeeper.Press/engine/src/font.rs` | Job-scoped TTF/OTF validation, shaping, subsetting, widths, embedding, ToUnicode, and glyph outlines. |
+| `Lorekeeper.Press/engine/src/image.rs` | Bounded raster decoding, alpha/color conversion, crop positioning, and total-ink enforcement. |
+| `Lorekeeper.Press/engine/src/inspect.rs` | Independent post-write geometry, font, color, output-intent, transparency, security, annotation, and tagged-PDF inspection. |
 | `Lorekeeper.Press/src/main.rs` / `src/lib.rs` | `describe`, layout traces, bounded protocol-v15 render CLI, and testable library surface. |
 | `Lorekeeper.Press/tests/conformance_v12.rs` | Historical-name conformance harness covering the current protocol plus predecessor admission, containment, atomicity, determinism, rich layout, publication, artifact-profile, cover, typography, color, PDF, and negative evidence. |
 | `Lorekeeper.Press/fixtures/` | Frozen full-model, negative protocol, malformed raw-PDF, and test asset fixtures. |
-| `Lorekeeper.Press/assets/` | Approved fonts/notices, registered ICC profile, canonical print-artifact profile registry, and shared manuscript typography defaults. |
+| `Lorekeeper.Press/assets/` | Canonical print-artifact profile registry, ICC source record and shared manuscript typography defaults. |
+| `Lorekeeper.Press/engine/assets/` | Self-contained licensed fonts, notices and unaltered ICC profile. The app build checks font parity and the pinned ICC digest. |
 | `Lorekeeper/Publish/PrintArtifactProfileRegistry.cs` | Application loader/validator for registry version/hash and profiles plus submitted/normalized/reported page counts, spine, paper thickness, surfaces, cover regions, barcode, duplex, case, jacket, and cloth geometry. |
 | `Lorekeeper/Publish/PublicationCoverService.cs` | Revisioned Core/release cover aggregate, independent artifact surfaces, canonical bindings, geometry reflow, diagnostics, and acknowledgement invalidation. |
 | `Lorekeeper/Publish/PublicationPressRuntime.cs` | Exact packaged runtime manifest, integrity, `describe`, controlled child environment, and readiness. |

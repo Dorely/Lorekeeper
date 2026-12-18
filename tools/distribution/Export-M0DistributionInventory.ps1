@@ -314,7 +314,7 @@ if ((Test-Path -LiteralPath $pressNoticePath -PathType Leaf) -and
     $pressNoticeText = [IO.File]::ReadAllText($pressNoticePath).Replace("`r`n", "`n")
     $pressSbom = Get-Content -LiteralPath $pressSbomPath -Raw | ConvertFrom-Json
 }
-foreach ($package in $cargoMetadata.packages | Where-Object { $_.name -ne 'lorekeeper-press' } | Sort-Object name, version)
+foreach ($package in $cargoMetadata.packages | Where-Object { $_.name -notin @('lorekeeper-press', 'press-engine') } | Sort-Object name, version)
 {
     $hasLicense = -not [string]::IsNullOrWhiteSpace([string]$package.license)
     $cargoEvidence = if ($hasLicense) { "Cargo metadata license '$($package.license)'." } else { 'Cargo metadata contains no license field.' }

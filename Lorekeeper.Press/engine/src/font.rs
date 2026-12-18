@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{OnceLock, RwLock};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use harfrust::{FontRef, ShapeOptions, ShaperData, UnicodeBuffer};
 use skrifa::{
@@ -11,39 +11,31 @@ use subsetter::GlyphRemapper;
 
 use crate::model::{Diagnostic, FontDeclaration, FontFace, LayoutPage};
 
-pub const BODY_FONT: &[u8] = include_bytes!("../../Lorekeeper/wwwroot/fonts/lora/Lora-Regular.ttf");
-const LORA_ITALIC: &[u8] = include_bytes!("../../Lorekeeper/wwwroot/fonts/lora/Lora-Italic.ttf");
-const LORA_BOLD: &[u8] = include_bytes!("../../Lorekeeper/wwwroot/fonts/lora/Lora-Bold.ttf");
-const LORA_BOLD_ITALIC: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/lora/Lora-BoldItalic.ttf");
-const NUNITO_REGULAR: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/nunito/Nunito-Regular.ttf");
-pub const HEADING_FONT: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/nunito/Nunito-Bold.ttf");
-const NUNITO_ITALIC: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/nunito/Nunito-Italic.ttf");
-const NUNITO_BOLD_ITALIC: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/nunito/Nunito-BoldItalic.ttf");
-pub const MONO_FONT: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/roboto-mono/RobotoMono-Regular.ttf");
-const MONO_ITALIC: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/roboto-mono/RobotoMono-Italic.ttf");
-const MONO_BOLD: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/roboto-mono/RobotoMono-Bold.ttf");
+pub const BODY_FONT: &[u8] = include_bytes!("../assets/fonts/lora/Lora-Regular.ttf");
+const LORA_ITALIC: &[u8] = include_bytes!("../assets/fonts/lora/Lora-Italic.ttf");
+const LORA_BOLD: &[u8] = include_bytes!("../assets/fonts/lora/Lora-Bold.ttf");
+const LORA_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/lora/Lora-BoldItalic.ttf");
+const NUNITO_REGULAR: &[u8] = include_bytes!("../assets/fonts/nunito/Nunito-Regular.ttf");
+pub const HEADING_FONT: &[u8] = include_bytes!("../assets/fonts/nunito/Nunito-Bold.ttf");
+const NUNITO_ITALIC: &[u8] = include_bytes!("../assets/fonts/nunito/Nunito-Italic.ttf");
+const NUNITO_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/nunito/Nunito-BoldItalic.ttf");
+pub const MONO_FONT: &[u8] = include_bytes!("../assets/fonts/roboto-mono/RobotoMono-Regular.ttf");
+const MONO_ITALIC: &[u8] = include_bytes!("../assets/fonts/roboto-mono/RobotoMono-Italic.ttf");
+const MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/roboto-mono/RobotoMono-Bold.ttf");
 const MONO_BOLD_ITALIC: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/roboto-mono/RobotoMono-BoldItalic.ttf");
+    include_bytes!("../assets/fonts/roboto-mono/RobotoMono-BoldItalic.ttf");
 
 #[derive(Debug, Clone)]
 pub struct EmbeddedFont {
     pub face: FontFace,
-    pub postscript_name: &'static str,
+    pub postscript_name: String,
     pub open_type: bool,
     pub bytes: Vec<u8>,
     pub character_ids: BTreeMap<char, u16>,
     pub unicode_sequences: BTreeMap<u16, Vec<char>>,
     pub widths: BTreeMap<u16, f32>,
     glyph_ids: BTreeMap<u16, u16>,
-    source: &'static [u8],
+    source: FontBytes,
     units_per_em: f32,
 }
 
@@ -52,21 +44,92 @@ struct CustomFont {
     family_key: String,
     weight: u16,
     italic: bool,
-    source: &'static [u8],
-    postscript_name: &'static str,
+    source: FontBytes,
+    postscript_name: String,
     open_type: bool,
 }
 
-static CUSTOM_FONTS: OnceLock<RwLock<Vec<CustomFont>>> = OnceLock::new();
+#[derive(Debug, Clone)]
+enum FontBytes {
+    Bundled(&'static [u8]),
+    Supplied(Arc<[u8]>),
+}
+impl std::ops::Deref for FontBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Bundled(data) => data,
+            Self::Supplied(data) => data,
+        }
+    }
+}
 
-fn custom_fonts() -> &'static RwLock<Vec<CustomFont>> {
-    CUSTOM_FONTS.get_or_init(|| RwLock::new(Vec::new()))
+// Synchronous shaping callbacks share a stack on this thread. A scope is
+// deliberately !Send and its buffers survive only while a job uses them.
+thread_local! {
+    static CUSTOM_FONTS: RefCell<Rc<Vec<CustomFont>>> = RefCell::default();
+}
+
+fn custom_fonts() -> Rc<Vec<CustomFont>> {
+    CUSTOM_FONTS.with_borrow(Rc::clone)
+}
+
+#[must_use]
+pub struct FontScope(Rc<Vec<CustomFont>>);
+impl Drop for FontScope {
+    fn drop(&mut self) {
+        CUSTOM_FONTS.set(Rc::clone(&self.0));
+    }
+}
+
+pub fn validate_font_embedding(
+    font: &crate::model::FontDeclaration,
+    bytes: &[u8],
+) -> Result<(), Diagnostic> {
+    if bytes.len() < 12 || !matches!(&bytes[..4], b"\0\x01\0\0" | b"OTTO") {
+        return Err(Diagnostic::error(
+            "PRESS_FONT_INVALID",
+            format!("Font '{}' is not a supported OpenType font.", font.id),
+        ));
+    }
+    let table_count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+    let os2 = (0..table_count).find_map(|index| {
+        let start = 12 + index * 16;
+        if bytes.get(start..start + 4)? != b"OS/2" {
+            return None;
+        }
+        let offset =
+            u32::from_be_bytes(bytes.get(start + 8..start + 12)?.try_into().ok()?) as usize;
+        let length =
+            u32::from_be_bytes(bytes.get(start + 12..start + 16)?.try_into().ok()?) as usize;
+        bytes.get(offset..offset.checked_add(length)?)
+    });
+    let Some(os2) = os2 else {
+        return Err(Diagnostic::error(
+            "PRESS_FONT_EMBEDDING_UNKNOWN",
+            format!("Font '{}' does not declare embedding permissions.", font.id),
+        ));
+    };
+    let fs_type = os2
+        .get(8..10)
+        .map(|value| u16::from_be_bytes([value[0], value[1]]))
+        .unwrap_or(0x0002);
+    if fs_type & (0x0002 | 0x0100 | 0x0200) != 0 {
+        return Err(Diagnostic::error(
+            "PRESS_FONT_EMBEDDING_RESTRICTED",
+            format!(
+                "Font '{}' prohibits embedding, subsetting, or outline use.",
+                font.id
+            ),
+        ));
+    }
+    Ok(())
 }
 
 pub fn configure_custom_fonts(
     declarations: &[FontDeclaration],
     sources: &BTreeMap<String, Vec<u8>>,
-) -> Result<(), Diagnostic> {
+) -> Result<FontScope, Diagnostic> {
     let mut configured = Vec::with_capacity(declarations.len());
     for declaration in declarations {
         let bytes = sources.get(&declaration.id).ok_or_else(|| {
@@ -75,7 +138,8 @@ pub fn configure_custom_fonts(
                 format!("Declared font '{}' was not staged.", declaration.id),
             )
         })?;
-        let leaked_source = Box::leak(bytes.clone().into_boxed_slice());
+        FontRef::new(bytes)
+            .map_err(|_| Diagnostic::error("PRESS_FONT_INVALID", "Invalid OpenType data."))?;
         let safe_family = declaration
             .family_key
             .chars()
@@ -96,35 +160,28 @@ pub fn configure_custom_fonts(
             "LorekeeperCustom-{safe_family}-{}-{style}",
             declaration.weight
         );
-        let leaked_name = Box::leak(name.into_boxed_str());
+
         configured.push(CustomFont {
             family_key: declaration.family_key.clone(),
             weight: declaration.weight,
             italic: declaration.italic,
-            source: leaked_source,
-            postscript_name: leaked_name,
+            source: FontBytes::Supplied(Arc::from(bytes.as_slice())),
+            postscript_name: name,
             open_type: declaration.media_type == "font/otf",
         });
     }
-    *custom_fonts()
-        .write()
-        .expect("custom font registry poisoned") = configured;
-    Ok(())
+    Ok(FontScope(CUSTOM_FONTS.replace(Rc::new(configured))))
 }
 
 pub fn custom_family(value: &str) -> Option<u16> {
     custom_fonts()
-        .read()
-        .expect("custom font registry poisoned")
         .iter()
         .position(|font| font.family_key.eq_ignore_ascii_case(value))
         .map(|index| index as u16)
 }
 
 pub fn custom_face(index: u16, weight: u16, italic: bool) -> FontFace {
-    let fonts = custom_fonts()
-        .read()
-        .expect("custom font registry poisoned");
+    let fonts = custom_fonts();
     let Some(base) = fonts.get(index as usize) else {
         return FontFace::SerifRegular;
     };
@@ -153,8 +210,6 @@ pub fn is_italic(face: FontFace) -> bool {
         | FontFace::MonoItalic
         | FontFace::MonoBoldItalic => true,
         FontFace::Custom(index) => custom_fonts()
-            .read()
-            .expect("custom font registry poisoned")
             .get(index as usize)
             .is_some_and(|font| font.italic),
         _ => false,
@@ -170,8 +225,6 @@ pub fn is_bold(face: FontFace) -> bool {
         | FontFace::MonoBold
         | FontFace::MonoBoldItalic => true,
         FontFace::Custom(index) => custom_fonts()
-            .read()
-            .expect("custom font registry poisoned")
             .get(index as usize)
             .is_some_and(|font| font.weight >= 600),
         _ => false,
@@ -181,7 +234,8 @@ pub fn is_bold(face: FontFace) -> bool {
 /// Returns the positive distance from a face's baseline to its descender edge.
 /// The result is already scaled to the requested point size.
 pub fn descent_points(face: FontFace, size: f32) -> f32 {
-    let Ok(font) = OutlineFontRef::new(font_source(face)) else {
+    let source = font_source(face);
+    let Ok(font) = OutlineFontRef::new(&source) else {
         return size * 0.2;
     };
     (-font
@@ -297,7 +351,7 @@ impl OutlinePen for EdgePen {
 
 impl EmbeddedFont {
     pub fn encode(&self, text: &str) -> Vec<u8> {
-        let font = FontRef::new(self.source).expect("bundled font was validated");
+        let font = FontRef::new(&self.source).expect("bundled font was validated");
         let data = ShaperData::new(&font);
         let shaper = data.shaper(&font).build();
         let mut buffer = UnicodeBuffer::new();
@@ -317,7 +371,7 @@ impl EmbeddedFont {
     }
 
     pub fn advance_width(&self, text: &str, size: f32) -> f32 {
-        let font = FontRef::new(self.source).expect("bundled font was validated");
+        let font = FontRef::new(&self.source).expect("bundled font was validated");
         let data = ShaperData::new(&font);
         let shaper = data.shaper(&font).build();
         let mut buffer = UnicodeBuffer::new();
@@ -332,7 +386,7 @@ impl EmbeddedFont {
     }
 
     pub fn shape(&self, text: &str, size: f32) -> Vec<PositionedGlyph> {
-        let font = FontRef::new(self.source).expect("bundled font was validated");
+        let font = FontRef::new(&self.source).expect("bundled font was validated");
         let data = ShaperData::new(&font);
         let shaper = data.shaper(&font).build();
         let mut buffer = UnicodeBuffer::new();
@@ -370,14 +424,14 @@ impl EmbeddedFont {
         character_spacing: f32,
         word_spacing: f32,
     ) -> Result<(Vec<OutlineEdge>, f32), Diagnostic> {
-        let shaping_font = FontRef::new(self.source).expect("validated font source");
+        let shaping_font = FontRef::new(&self.source).expect("validated font source");
         let data = ShaperData::new(&shaping_font);
         let shaper = data.shaper(&shaping_font).build();
         let mut buffer = UnicodeBuffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
         let shaped = shaper.shape(buffer, ShapeOptions::default());
-        let outline_font = OutlineFontRef::new(self.source).map_err(|_| {
+        let outline_font = OutlineFontRef::new(&self.source).map_err(|_| {
             Diagnostic::error(
                 "PRESS_FONT_INVALID",
                 "A font outline could not be read for opacity flattening.",
@@ -433,7 +487,7 @@ pub fn subset_for_text(text: &str) -> Result<EmbeddedFont, Diagnostic> {
 
 pub fn measure_text(face: FontFace, text: &str, size: f32) -> f32 {
     let source = font_source(face);
-    let font = FontRef::new(source).expect("bundled font was validated");
+    let font = FontRef::new(&source).expect("bundled font was validated");
     let data = ShaperData::new(&font);
     let shaper = data.shaper(&font).build();
     let units_per_em = shaper.units_per_em() as f32;
@@ -486,7 +540,7 @@ pub fn subset_for_layout(
 
 fn subset_for_face(face: FontFace, text: &str) -> Result<EmbeddedFont, Diagnostic> {
     let source = font_source(face);
-    let font = FontRef::new(source).map_err(|_| {
+    let font = FontRef::new(&source).map_err(|_| {
         Diagnostic::error(
             "PRESS_FONT_INVALID",
             format!(
@@ -549,7 +603,7 @@ fn subset_for_face(face: FontFace, text: &str) -> Result<EmbeddedFont, Diagnosti
 
     let old_glyphs = old_glyphs.into_iter().collect::<Vec<_>>();
     let mapper = GlyphRemapper::new_from_glyphs_sorted(&old_glyphs);
-    let subset = subsetter::subset(source, 0, &mapper).map_err(|error| {
+    let subset = subsetter::subset(&source, 0, &mapper).map_err(|error| {
         Diagnostic::error(
             "PRESS_FONT_SUBSET_FAILED",
             format!("Font subsetting failed: {error:?}"),
@@ -574,7 +628,7 @@ fn subset_for_face(face: FontFace, text: &str) -> Result<EmbeddedFont, Diagnosti
         if !sequence.is_empty() {
             unicode_sequences.insert(cid, sequence);
         }
-        let advance = nominal_advance(source, old_gid).unwrap_or(units_per_em / 2.0);
+        let advance = nominal_advance(&source, old_gid).unwrap_or(units_per_em / 2.0);
         widths.insert(cid, advance * 1000.0 / units_per_em);
     }
 
@@ -582,8 +636,6 @@ fn subset_for_face(face: FontFace, text: &str) -> Result<EmbeddedFont, Diagnosti
         face,
         postscript_name: postscript_name(face),
         open_type: matches!(face, FontFace::Custom(index) if custom_fonts()
-            .read()
-            .expect("custom font registry poisoned")
             .get(index as usize)
             .is_some_and(|font| font.open_type)),
         bytes: subset,
@@ -602,11 +654,12 @@ fn nominal_advance(source: &[u8], glyph_id: u16) -> Option<f32> {
         (0..table_count).find_map(|index| {
             let start = 12 + index * 16;
             (source.get(start..start + 4)? == tag).then(|| {
-                let offset =
-                    u32::from_be_bytes(source[start + 8..start + 12].try_into().ok()?) as usize;
+                let offset = u32::from_be_bytes(source.get(start + 8..start + 12)?.try_into().ok()?)
+                    as usize;
                 let length =
-                    u32::from_be_bytes(source[start + 12..start + 16].try_into().ok()?) as usize;
-                source.get(offset..offset + length)
+                    u32::from_be_bytes(source.get(start + 12..start + 16)?.try_into().ok()?)
+                        as usize;
+                source.get(offset..offset.checked_add(length)?)
             })?
         })
     };
@@ -624,47 +677,44 @@ fn nominal_advance(source: &[u8], glyph_id: u16) -> Option<f32> {
     ) as f32)
 }
 
-fn font_source(face: FontFace) -> &'static [u8] {
+fn font_source(face: FontFace) -> FontBytes {
     match face {
-        FontFace::SerifRegular => BODY_FONT,
-        FontFace::SerifItalic => LORA_ITALIC,
-        FontFace::SerifBold => LORA_BOLD,
-        FontFace::SerifBoldItalic => LORA_BOLD_ITALIC,
-        FontFace::SansRegular => NUNITO_REGULAR,
-        FontFace::SansItalic => NUNITO_ITALIC,
-        FontFace::SansBold => HEADING_FONT,
-        FontFace::SansBoldItalic => NUNITO_BOLD_ITALIC,
-        FontFace::MonoRegular => MONO_FONT,
-        FontFace::MonoItalic => MONO_ITALIC,
-        FontFace::MonoBold => MONO_BOLD,
-        FontFace::MonoBoldItalic => MONO_BOLD_ITALIC,
+        FontFace::SerifRegular => FontBytes::Bundled(BODY_FONT),
+        FontFace::SerifItalic => FontBytes::Bundled(LORA_ITALIC),
+        FontFace::SerifBold => FontBytes::Bundled(LORA_BOLD),
+        FontFace::SerifBoldItalic => FontBytes::Bundled(LORA_BOLD_ITALIC),
+        FontFace::SansRegular => FontBytes::Bundled(NUNITO_REGULAR),
+        FontFace::SansItalic => FontBytes::Bundled(NUNITO_ITALIC),
+        FontFace::SansBold => FontBytes::Bundled(HEADING_FONT),
+        FontFace::SansBoldItalic => FontBytes::Bundled(NUNITO_BOLD_ITALIC),
+        FontFace::MonoRegular => FontBytes::Bundled(MONO_FONT),
+        FontFace::MonoItalic => FontBytes::Bundled(MONO_ITALIC),
+        FontFace::MonoBold => FontBytes::Bundled(MONO_BOLD),
+        FontFace::MonoBoldItalic => FontBytes::Bundled(MONO_BOLD_ITALIC),
         FontFace::Custom(index) => custom_fonts()
-            .read()
-            .expect("custom font registry poisoned")
             .get(index as usize)
-            .map_or(BODY_FONT, |font| font.source),
+            .map_or(FontBytes::Bundled(BODY_FONT), |font| font.source.clone()),
     }
 }
 
-fn postscript_name(face: FontFace) -> &'static str {
+fn postscript_name(face: FontFace) -> String {
     match face {
-        FontFace::SerifRegular => "LKLRAR+Lora-Regular",
-        FontFace::SerifItalic => "LKLITA+Lora-Italic",
-        FontFace::SerifBold => "LKLBOL+Lora-Bold",
-        FontFace::SerifBoldItalic => "LKLZBI+Lora-BoldItalic",
-        FontFace::SansRegular => "LKNRAR+Nunito-Regular",
-        FontFace::SansItalic => "LKNITA+Nunito-Italic",
-        FontFace::SansBold => "LKNBOL+Nunito-Bold",
-        FontFace::SansBoldItalic => "LKNZBI+Nunito-BoldItalic",
-        FontFace::MonoRegular => "LKMRAR+RobotoMono-Regular",
-        FontFace::MonoItalic => "LKMITA+RobotoMono-Italic",
-        FontFace::MonoBold => "LKMBOL+RobotoMono-Bold",
-        FontFace::MonoBoldItalic => "LKMZBI+RobotoMono-BoldItalic",
-        FontFace::Custom(index) => custom_fonts()
-            .read()
-            .expect("custom font registry poisoned")
-            .get(index as usize)
-            .map_or("LKLRAR+Lora-Regular", |font| font.postscript_name),
+        FontFace::SerifRegular => "LKLRAR+Lora-Regular".to_owned(),
+        FontFace::SerifItalic => "LKLITA+Lora-Italic".to_owned(),
+        FontFace::SerifBold => "LKLBOL+Lora-Bold".to_owned(),
+        FontFace::SerifBoldItalic => "LKLZBI+Lora-BoldItalic".to_owned(),
+        FontFace::SansRegular => "LKNRAR+Nunito-Regular".to_owned(),
+        FontFace::SansItalic => "LKNITA+Nunito-Italic".to_owned(),
+        FontFace::SansBold => "LKNBOL+Nunito-Bold".to_owned(),
+        FontFace::SansBoldItalic => "LKNZBI+Nunito-BoldItalic".to_owned(),
+        FontFace::MonoRegular => "LKMRAR+RobotoMono-Regular".to_owned(),
+        FontFace::MonoItalic => "LKMITA+RobotoMono-Italic".to_owned(),
+        FontFace::MonoBold => "LKMBOL+RobotoMono-Bold".to_owned(),
+        FontFace::MonoBoldItalic => "LKMZBI+RobotoMono-BoldItalic".to_owned(),
+        FontFace::Custom(index) => custom_fonts().get(index as usize).map_or_else(
+            || "LKLRAR+Lora-Regular".into(),
+            |font| font.postscript_name.clone(),
+        ),
     }
 }
 
@@ -676,7 +726,7 @@ pub fn assert_supported_language(language: &str) -> Result<(), Diagnostic> {
         return Err(Diagnostic::error(
             "PRESS_LANGUAGE_UNSUPPORTED",
             format!(
-                "Lorekeeper Press currently supports English/Latin left-to-right text; '{language}' is unsupported."
+                "Press currently supports English/Latin left-to-right text; '{language}' is unsupported."
             ),
         ));
     }
@@ -765,7 +815,7 @@ mod tests {
             ("bold".to_owned(), BODY_FONT.to_vec()),
             ("italic".to_owned(), BODY_FONT.to_vec()),
         ]);
-        configure_custom_fonts(&declarations, &sources).expect("staged faces");
+        let _scope = configure_custom_fonts(&declarations, &sources).expect("staged faces");
 
         let regular = FontFace::Custom(custom_family("project:fixture").expect("family"));
         let medium = regular.with_weight(500, false);

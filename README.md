@@ -803,6 +803,15 @@ manifest. At runtime, a missing, modified, linked, or unexpected file disables
 PDF generation before a job can be queued. Browser and Electron hosts never
 invoke Cargo, Python, uv, Typst, WeasyPrint, Chromium, or machine PDF tools.
 
+### Using Press independently
+
+The [Press engine](Lorekeeper.Press/engine/README.md) also runs on its own.
+Build with `cargo build --locked --manifest-path Lorekeeper.Press/Cargo.toml -p press-engine --bin press`.
+Give it a [flow job](Lorekeeper.Press/engine/examples/card.json) describing
+the paper, styles, text and any local resources. It writes one PDF without a
+Lorekeeper project, vendor profile or .NET installation. Lorekeeper uses the
+same engine through its book production adapter.
+
 ### Run
 
 Run the normal browser-hosted app:

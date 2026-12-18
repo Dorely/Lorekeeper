@@ -5,3 +5,6 @@ Lorekeeper/wwwroot/js/semantic-editor.bundle.js text eol=lf
 licenses/** -text -whitespace
 # Example publication packages are committed byte-for-byte so their manifests verify.
 examples/*/** -text -whitespace
+# Preserve the original license texts bundled in the standalone crate.
+Lorekeeper.Press/engine/licenses/** -text -whitespace
+Lorekeeper.Press/engine/assets/fonts/*/OFL.txt -whitespace

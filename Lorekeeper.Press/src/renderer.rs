@@ -1,13 +1,11 @@
+use press_engine::flow::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::ops::{Deref, DerefMut};
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use hypher::{Lang, hyphenate};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use unicode_linebreak::linebreaks;
 
 use crate::font::{
     assert_supported_language, configure_custom_fonts, custom_family, is_italic, measure_text,
@@ -21,9 +19,7 @@ use crate::model::{
     LayoutSemanticRole, LayoutShape, LayoutShapeKind, OutputPurpose, PageKind, PageMapEntry,
     RenderMode, RenderRequest, RenderResponse, RenderScope, ValidationEvidence,
 };
-use crate::pdf::{
-    PdfOptions, cover_background_total_ink_percent, write_pdf_cancellable_with_progress,
-};
+use crate::pdf::{cover_background_total_ink_percent, render_pages};
 use crate::typography;
 
 const MAX_ASSETS: usize = 512;
@@ -33,95 +29,22 @@ const MAX_REQUEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PAGES: usize = 10_000;
 type RenderResult<T> = Result<T, Box<RenderResponse>>;
 
-#[derive(Clone, Default)]
-struct FootnotePlan {
-    heights: HashMap<usize, f32>,
-    earliest_references: HashMap<String, usize>,
-    chunks: HashMap<usize, Vec<FootnoteChunk>>,
-}
-
-#[derive(Clone)]
-struct FootnoteChunk {
-    note_id: String,
-    number: usize,
-    reference_page: usize,
-    offset: usize,
-    units: Vec<FootnoteUnit>,
-}
-
-#[derive(Clone)]
-struct FootnoteUnit {
-    lines: Vec<LayoutLine>,
-    images: Vec<LayoutImage>,
-    shapes: Vec<LayoutShape>,
-    height: f32,
-}
-
 struct LayoutPass {
     layout: LayoutDocument,
     footnotes: Vec<NumberedNote>,
 }
 
-/// Owns flow-page creation so every page receives its reserved note region.
-#[derive(Default)]
-struct FlowPages {
-    pages: Vec<LayoutPage>,
-    next_flow_id: usize,
-    plan: Arc<FootnotePlan>,
-    footnotes: Vec<NumberedNote>,
+/// A Figure's frame width within the text measure.
+fn figure_width(available_width: f32, width_percent: f32) -> f32 {
+    let minimum = typography::defaults().figure.minimum_width_percent / 100.0;
+    available_width * (width_percent / 100.0).clamp(minimum, 1.0)
 }
 
-impl FlowPages {
-    fn push(&mut self, mut page: LayoutPage) {
-        let index = self.next_flow_id;
-        self.next_flow_id += 1;
-        page.flow_page_id = Some(index);
-        page.footnote_height = self.plan.heights.get(&index).copied().unwrap_or(0.0);
-        self.pages.push(page);
-    }
-
-    fn extend(&mut self, pages: impl IntoIterator<Item = LayoutPage>) {
-        for page in pages {
-            self.push(page);
-        }
-    }
-}
-
-impl From<Vec<LayoutPage>> for FlowPages {
-    fn from(pages: Vec<LayoutPage>) -> Self {
-        let mut result = Self::default();
-        result.extend(pages);
-        result
-    }
-}
-
-impl Deref for FlowPages {
-    type Target = Vec<LayoutPage>;
-    fn deref(&self) -> &Self::Target {
-        &self.pages
-    }
-}
-
-impl DerefMut for FlowPages {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.pages
-    }
-}
-
-impl<'a> IntoIterator for &'a mut FlowPages {
-    type Item = &'a mut LayoutPage;
-    type IntoIter = std::slice::IterMut<'a, LayoutPage>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.pages.iter_mut()
-    }
-}
-
-impl<'a> IntoIterator for &'a FlowPages {
-    type Item = &'a LayoutPage;
-    type IntoIter = std::slice::Iter<'a, LayoutPage>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.pages.iter()
-    }
+/// A flowing Figure's frame height, capped by the text area and by the frame width.
+fn flow_figure_height(available_height: f32, image_width: f32) -> f32 {
+    let figure = &typography::defaults().figure;
+    (available_height * figure.flow_frame_max_text_area_height_fraction)
+        .min(image_width * figure.flow_frame_max_height_to_width)
 }
 
 fn registry_sha256() -> String {
@@ -677,7 +600,8 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             "Validating images",
         );
     };
-    let decoded_assets = validate_request(request, job_root, &mut validation_progress)?;
+    let (decoded_assets, _font_scope) =
+        validate_request(request, job_root, &mut validation_progress)?;
     ensure_output_is_safe(job_root)?;
     ensure_not_cancelled(job_root)?;
     let output = job_root.join("output");
@@ -938,7 +862,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
         maximum_total_ink_percent = maximum_total_ink_percent
             .max(cover_background_total_ink_percent(&cover.background_color));
     }
-    let interior_options = PdfOptions::interior(request, is_pdfx, is_pdfa);
+    let interior_options = crate::pdf::interior(request, is_pdfx, is_pdfa);
     let (mut artifacts, interior_inspection) = if cover_only && is_digital_pdf {
         let cover = cover_page.as_ref().ok_or_else(|| {
             Box::new(RenderResponse::failed(
@@ -949,7 +873,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
                 ),
             ))
         })?;
-        let options = PdfOptions::cover(
+        let options = crate::pdf::cover(
             request,
             false,
             false,
@@ -957,7 +881,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             request.trim.height_inches * 72.0,
             0.0,
         );
-        let bytes = write_pdf_cancellable_with_progress(
+        let bytes = render_pages(
             std::slice::from_ref(cover),
             &fonts,
             &interior_images,
@@ -1012,7 +936,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
                 }
             }
         }
-        let book_bytes = write_pdf_cancellable_with_progress(
+        let book_bytes = render_pages(
             &layout.pages,
             &fonts,
             &interior_images,
@@ -1045,7 +969,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             inspection,
         )
     } else {
-        let interior_bytes = write_pdf_cancellable_with_progress(
+        let interior_bytes = render_pages(
             &layout.pages,
             &fonts,
             &interior_images,
@@ -1133,7 +1057,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
                     ),
                 ];
                 for (kind, filename, panel) in panels {
-                    let options = PdfOptions::cover(
+                    let options = crate::pdf::cover(
                         request,
                         is_pdfx,
                         is_pdfa,
@@ -1141,7 +1065,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
                         panel.height_points.unwrap_or_default(),
                         0.0,
                     );
-                    let bytes = write_pdf_cancellable_with_progress(
+                    let bytes = render_pages(
                         &[panel],
                         &fonts,
                         &cover_images,
@@ -1184,7 +1108,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
                 ),
                 _ => continue,
             };
-            let cover_options = PdfOptions::cover(
+            let cover_options = crate::pdf::cover(
                 request,
                 is_pdfx,
                 is_pdfa,
@@ -1194,7 +1118,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             );
             let cover_start = 88 + index * 5 / physical_covers.len().max(1);
             let cover_end = 88 + (index + 1) * 5 / physical_covers.len().max(1);
-            let cover_bytes = write_pdf_cancellable_with_progress(
+            let cover_bytes = render_pages(
                 &pages,
                 &fonts,
                 &cover_images,
@@ -1589,7 +1513,7 @@ pub fn trace(job_root: &Path) -> RenderResult<()> {
 }
 
 fn trace_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
-    validate_request(request, job_root, &mut |_, _| {})?;
+    let (_, _font_scope) = validate_request(request, job_root, &mut |_, _| {})?;
     let browser_preview = request.layout_trace_mode.as_deref() == Some("browser-preview");
     let pagination_only = request.layout_trace_mode.as_deref() == Some("pagination");
     let tolerance = if browser_preview || pagination_only {
@@ -1822,7 +1746,10 @@ fn validate_request(
     request: &RenderRequest,
     job_root: &Path,
     progress: &mut dyn FnMut(usize, usize),
-) -> RenderResult<std::collections::BTreeMap<String, DecodedImage>> {
+) -> RenderResult<(
+    std::collections::BTreeMap<String, DecodedImage>,
+    crate::font::FontScope,
+)> {
     // Protocols v12-v14 remain boundary readers so historical saved jobs stay
     // renderable; all responses use the current v15 contract.
     if !matches!(request.protocol_version, 12..=15) {
@@ -2169,7 +2096,8 @@ fn validate_request(
                 format!("Font '{}' changed after declaration.", font.id),
             );
         }
-        validate_font_embedding(font, &bytes)?;
+        crate::font::validate_font_embedding(font, &bytes)
+            .map_err(|d| Box::new(RenderResponse::failed("rejected", d)))?;
         total = total.saturating_add(bytes.len() as u64);
         validated_fonts.insert(font.id.clone(), bytes);
     }
@@ -2179,7 +2107,7 @@ fn validate_request(
             "The declared asset bytes exceed the job limit.",
         );
     }
-    configure_custom_fonts(&request.fonts, &validated_fonts)
+    let scope = configure_custom_fonts(&request.fonts, &validated_fonts)
         .map_err(|diagnostic| Box::new(RenderResponse::failed("rejected", diagnostic)))?;
     let declared_families = request
         .fonts
@@ -2211,7 +2139,7 @@ fn validate_request(
             "The staged input directory does not exactly match the request and asset declarations.",
         );
     }
-    Ok(validated_assets)
+    Ok((validated_assets, scope))
 }
 
 fn append_preview_cover_warnings(request: &RenderRequest, diagnostics: &mut Vec<Diagnostic>) {
@@ -2288,47 +2216,6 @@ fn append_preview_cover_warnings(request: &RenderRequest, diagnostics: &mut Vec<
             "Cover background colors must use six-digit hexadecimal notation.",
         ));
     }
-}
-
-fn validate_font_embedding(font: &crate::model::FontDeclaration, bytes: &[u8]) -> RenderResult<()> {
-    if bytes.len() < 12 || !matches!(&bytes[..4], b"\0\x01\0\0" | b"OTTO") {
-        return reject(
-            "PRESS_FONT_INVALID",
-            format!("Font '{}' is not a supported OpenType font.", font.id),
-        );
-    }
-    let table_count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
-    let os2 = (0..table_count).find_map(|index| {
-        let start = 12 + index * 16;
-        if bytes.get(start..start + 4)? != b"OS/2" {
-            return None;
-        }
-        let offset =
-            u32::from_be_bytes(bytes.get(start + 8..start + 12)?.try_into().ok()?) as usize;
-        let length =
-            u32::from_be_bytes(bytes.get(start + 12..start + 16)?.try_into().ok()?) as usize;
-        bytes.get(offset..offset + length)
-    });
-    let Some(os2) = os2 else {
-        return reject(
-            "PRESS_FONT_EMBEDDING_UNKNOWN",
-            format!("Font '{}' does not declare embedding permissions.", font.id),
-        );
-    };
-    let fs_type = os2
-        .get(8..10)
-        .map(|value| u16::from_be_bytes([value[0], value[1]]))
-        .unwrap_or(0x0002);
-    if fs_type & (0x0002 | 0x0100 | 0x0200) != 0 {
-        return reject(
-            "PRESS_FONT_EMBEDDING_RESTRICTED",
-            format!(
-                "Font '{}' prohibits embedding, subsetting, or outline use.",
-                font.id
-            ),
-        );
-    }
-    Ok(())
 }
 
 fn is_hex_color(value: &str) -> bool {
@@ -3404,7 +3291,13 @@ fn append_inline_illustration(
     let image_y = image_top - image_height;
     // Prose wraps only when the requested side holds a readable measure; otherwise
     // the Figure reserves its full band exactly like an unwrapped Figure.
-    let wraps = float_text_measure(text_wrap, image_x, image_width, trim, 0.0).is_some();
+    let figure_defaults = &typography::defaults().figure;
+    let wrap_constraints = (
+        figure_defaults.wrap_gutter_points,
+        figure_defaults.minimum_wrap_side_fraction,
+    );
+    let wraps =
+        float_text_measure(text_wrap, image_x, image_width, trim, 0.0, wrap_constraints).is_some();
     page.images.push(LayoutImage {
         asset_id,
         x: image_x,
@@ -3426,6 +3319,7 @@ fn append_inline_illustration(
         semantic_parent_id: None,
         text_wrap: wraps.then(|| text_wrap.to_owned()),
         accessibility_role: None,
+        wrap_constraints,
         wrap_band: None,
     });
 
@@ -3586,63 +3480,6 @@ fn append_inline_illustration(
 
 /// An invisible full-measure artifact line that advances the flow cursor past
 /// space reserved by a Figure.
-fn flow_spacer_line(trim: &crate::model::Trim, y: f32) -> LayoutLine {
-    LayoutLine {
-        text: String::new(),
-        runs: Vec::new(),
-        size: trim.body_font_size_points,
-        x: trim.margin_inches * 72.0,
-        y,
-        baseline_offset_points: line_baseline_offset_points(
-            trim.body_font_size_points,
-            BlockStyle::body(trim).face,
-            &[],
-        ),
-        word_spacing: 0.0,
-        character_spacing: 0.0,
-        rotation_degrees: 0.0,
-        rotation_origin_x: None,
-        rotation_origin_y: None,
-        opacity: 1.0,
-        light_text: false,
-        fill_rgb: None,
-        semantic_role: LayoutSemanticRole::Paragraph,
-        artifact: true,
-        language: None,
-        reading_order: None,
-        semantic_id: None,
-        semantic_parent_id: None,
-        source_start_utf16: None,
-        source_end_utf16: None,
-        link_page: None,
-    }
-}
-
-/// Moves the flow cursor below every wrapped Figure band on the page, so content
-/// that cannot share a band starts beneath the image, caption, and after-spacing.
-fn clear_wrapped_figures(page: &mut LayoutPage, trim: &crate::model::Trim) {
-    let Some(band_bottom) = page
-        .images
-        .iter()
-        .filter_map(|image| image.wrap_band.map(|(_, bottom)| bottom))
-        .reduce(f32::min)
-    else {
-        return;
-    };
-    // The next line's ascent stays above neither the band nor its caption.
-    let size = trim.body_font_size_points;
-    let spacer_y = band_bottom + size * trim.body_line_height.max(1.0) - size * 0.82;
-    let cursor = page
-        .lines
-        .iter()
-        .rev()
-        .find(|line| line.semantic_role != LayoutSemanticRole::Caption)
-        .map_or(f32::INFINITY, |line| line.y);
-    if spacer_y < cursor {
-        page.lines.push(flow_spacer_line(trim, spacer_y));
-    }
-}
-
 fn add_overlay_caption_background(
     page: &mut LayoutPage,
     semantic_id: &str,
@@ -4009,6 +3846,7 @@ fn designed_page(
                         semantic_id: Some(string(&item, "id")),
                         semantic_parent_id: None,
                         text_wrap: None,
+                        wrap_constraints: (0., 0.),
                         wrap_band: None,
                         accessibility_role: item
                             .get("accessibilityRole")
@@ -5932,78 +5770,6 @@ fn toc_page(continued: bool, trim: &crate::model::Trim) -> LayoutPage {
     }
 }
 
-fn wrap_layout_runs(
-    text: &str,
-    source_runs: &[LayoutRun],
-    size: f32,
-    available_width: f32,
-) -> Vec<(String, Vec<LayoutRun>)> {
-    wrap_layout_runs_with_breaks(text, source_runs, size, available_width)
-        .into_iter()
-        .map(|(line, runs, _)| (line, runs))
-        .collect()
-}
-
-fn wrap_layout_runs_with_breaks(
-    text: &str,
-    source_runs: &[LayoutRun],
-    size: f32,
-    available_width: f32,
-) -> Vec<(String, Vec<LayoutRun>, bool)> {
-    let mut lines = Vec::new();
-    let paragraph_count = text.split('\n').count();
-    let mut paragraph_offset = 0usize;
-    for (paragraph_index, paragraph) in text.split('\n').enumerate() {
-        if paragraph.is_empty() {
-            lines.push((String::new(), paragraph_index + 1 < paragraph_count));
-            paragraph_offset = paragraph_offset.saturating_add(1);
-            continue;
-        }
-
-        let maximum = paragraph.chars().count().max(4);
-        let mut minimum = 4usize;
-        let mut maximum_candidate = maximum;
-        let mut fitted = wrap(paragraph, minimum);
-        // Character averages are too conservative for the display fonts used by
-        // Designed Pages. Find the widest Unicode-safe wrapping whose shaped
-        // runs actually fit the authored frame instead.
-        while minimum <= maximum_candidate {
-            let candidate_limit = minimum + (maximum_candidate - minimum) / 2;
-            let candidate = wrap(paragraph, candidate_limit);
-            let mut candidate_offset = paragraph_offset;
-            let fits = candidate.iter().all(|line| {
-                let runs = runs_for_line(text, source_runs, line, &mut candidate_offset);
-                measured_run_width(&runs, size) <= available_width + 0.01
-            });
-            if fits {
-                fitted = candidate;
-                minimum = candidate_limit.saturating_add(1);
-            } else {
-                maximum_candidate = candidate_limit - 1;
-            }
-        }
-        let fitted_count = fitted.len();
-        lines.extend(fitted.into_iter().enumerate().map(|(line_index, line)| {
-            (
-                line,
-                line_index + 1 == fitted_count && paragraph_index + 1 < paragraph_count,
-            )
-        }));
-        paragraph_offset = paragraph_offset.saturating_add(paragraph.len() + 1);
-    }
-
-    let mut search_offset = 0;
-    let runs = lines
-        .iter()
-        .map(|(line, _)| runs_for_line(text, source_runs, line, &mut search_offset))
-        .collect::<Vec<_>>();
-    lines
-        .into_iter()
-        .zip(runs)
-        .map(|((line, ends_paragraph), runs)| (line, runs, ends_paragraph))
-        .collect()
-}
-
 fn wrapped_caption_with_runs(
     caption: &str,
     source_runs: &[LayoutRun],
@@ -6114,34 +5880,6 @@ fn validate_caption_bounds(
     Ok(())
 }
 
-#[derive(Debug, Clone)]
-struct BlockStyle {
-    size: f32,
-    line_height: f32,
-    indent: f32,
-    right_indent: f32,
-    first_line_indent: f32,
-    page_break_before: bool,
-    keep_with_next: bool,
-    alignment: String,
-    face: FontFace,
-    font_weight: u16,
-    small_caps: bool,
-    space_before: f32,
-    space_after: f32,
-    semantic_role: LayoutSemanticRole,
-}
-
-#[derive(Clone)]
-struct NumberedNote {
-    id: String,
-    kind: String,
-    number: usize,
-    reference_block_id: String,
-    reference_page: Option<usize>,
-    content: Vec<Value>,
-}
-
 struct EndnoteGroup {
     container_id: String,
     citation_container_id: String,
@@ -6149,7 +5887,12 @@ struct EndnoteGroup {
     notes: Vec<NumberedNote>,
 }
 
-impl BlockStyle {
+trait BookStyles {
+    fn body(trim: &crate::model::Trim) -> Self;
+    fn caption(trim: &crate::model::Trim) -> Self;
+    fn chapter_heading(trim: &crate::model::Trim) -> Self;
+}
+impl BookStyles for BlockStyle {
     fn body(trim: &crate::model::Trim) -> Self {
         let defaults = &typography::defaults().body;
         Self {
@@ -6450,8 +6193,8 @@ fn plan_footnotes(
 ) -> Result<FootnotePlan, Diagnostic> {
     let trim = &request.trim;
     let mut note_trim = trim.clone();
-    note_trim.body_font_size_points = (trim.body_font_size_points * 0.8).max(7.0);
-    note_trim.body_line_height = 1.1;
+    note_trim.geometry.body_font_size_points = (trim.body_font_size_points * 0.8).max(7.0);
+    note_trim.geometry.body_line_height = 1.1;
     let maximum = (trim.height_inches - 2.0 * trim.margin_inches) * 72.0 * 0.4;
     let step = note_trim.body_font_size_points * 1.1;
     let gutter = step;
@@ -7694,586 +7437,6 @@ fn append_list_item_with_gap(
     first_page
 }
 
-fn line_baseline_offset_points(size: f32, fallback_face: FontFace, runs: &[LayoutRun]) -> f32 {
-    if runs.is_empty() {
-        return crate::font::descent_points(fallback_face, size);
-    }
-    runs.iter().fold(0.0, |maximum, run| {
-        let effective_size = size * run.size_scale;
-        let effective_descent = crate::font::descent_points(run.face, effective_size)
-            - effective_size * run.baseline_shift_em;
-        maximum.max(effective_descent)
-    })
-}
-
-fn append_styled_runs_with_gap(
-    pages: &mut FlowPages,
-    text: &str,
-    source_runs: &[LayoutRun],
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-    language: Option<&str>,
-    previous_space_after: f32,
-) -> usize {
-    if text.is_empty() {
-        return pages.len().max(1);
-    }
-    let default_x = trim.margin_inches * 72.0 + style.indent;
-    let default_width =
-        (trim.width_inches - 2.0 * trim.margin_inches) * 72.0 - style.indent - style.right_indent;
-    let flow_region = match pages
-        .last()
-        .map(|page| active_float_region(page, trim, style, previous_space_after))
-    {
-        Some(FloatFlow::Beside(x, width, bottom)) => Some((x, width, bottom)),
-        Some(FloatFlow::Blocked) => {
-            if let Some(page) = pages.last_mut() {
-                clear_wrapped_figures(page, trim);
-            }
-            None
-        }
-        Some(FloatFlow::Clear) | None => None,
-    };
-    let float_page = pages.len();
-    let available_width = flow_region.map_or(default_width, |region| region.1);
-    let flow_x = flow_region.map_or(default_x, |region| region.0);
-    // A positive first-line indent shortens the opening line's measure; the
-    // rest of the block keeps the full measure. Float-wrapped lines carry no
-    // first-line indent, so their measure is the float region alone.
-    let opening_indent = if flow_region.is_none() {
-        style.first_line_indent.max(0.0)
-    } else {
-        0.0
-    };
-    let mut wrapped = wrap_layout_runs(
-        text,
-        source_runs,
-        style.size,
-        (available_width - opening_indent).max(0.0),
-    );
-    if opening_indent > 0.0 && wrapped.len() > 1 {
-        let mut consumed = consumed_text_offset(text, 0, &wrapped[0].0);
-        let tail = text.get(consumed..).unwrap_or("");
-        let after_spaces = tail.trim_start_matches(' ');
-        consumed += tail.len() - after_spaces.len();
-        if after_spaces.starts_with('\n') {
-            consumed += 1;
-        }
-        let remainder = text.get(consumed..).unwrap_or("");
-        let remainder_runs = slice_layout_runs(source_runs, consumed);
-        wrapped.truncate(1);
-        wrapped.extend(wrap_layout_runs(
-            remainder,
-            &remainder_runs,
-            style.size,
-            available_width,
-        ));
-    }
-    let mut float_line_count = 0usize;
-    if let Some((_, _, float_bottom)) = flow_region {
-        let baseline = pages.last().map_or(0.0, |page| {
-            next_flow_baseline_with_gap(page, trim, style, true, previous_space_after)
-        });
-        let step = style.size * style.line_height.max(1.0);
-        // A line returns to the full measure only once its ascent clears the band.
-        let capacity = (((baseline + style.size * 0.82 - float_bottom) / step)
-            .ceil()
-            .max(0.0) as usize)
-            .min(wrapped.len());
-        if capacity < wrapped.len() {
-            let mut consumed = 0usize;
-            for (line, _) in wrapped.iter().take(capacity) {
-                consumed = consumed_text_offset(text, consumed, line);
-            }
-            let remainder = text.get(consumed..).unwrap_or("").trim_start();
-            let skipped = text
-                .get(consumed..)
-                .map_or(0, |tail| tail.len() - tail.trim_start().len());
-            consumed += skipped;
-            let remainder_runs = slice_layout_runs(source_runs, consumed);
-            let mut full_width =
-                wrap_layout_runs(remainder, &remainder_runs, style.size, default_width);
-            wrapped.truncate(capacity);
-            wrapped.append(&mut full_width);
-        }
-        float_line_count = capacity;
-    }
-    let (lines, wrapped_runs): (Vec<_>, Vec<_>) = wrapped.into_iter().unzip();
-    let mut offset = 0;
-    let mut first_page = None;
-    if style.page_break_before
-        && pages
-            .last()
-            .is_some_and(|page| page.kind == PageKind::Body && !page.lines.is_empty())
-    {
-        pages.push(empty_body_page());
-    }
-    if style.keep_with_next
-        && pages.last().is_some_and(|page| {
-            page.kind == PageKind::Body && remaining_line_capacity(page, trim, style) < 3
-        })
-    {
-        pages.push(empty_body_page());
-    }
-    while offset < lines.len() {
-        let gap_for_first = if offset == 0 {
-            previous_space_after
-        } else {
-            0.0
-        };
-        let remaining_capacity = pages.last().map_or(0, |page| {
-            if page.kind == PageKind::Body {
-                remaining_line_capacity_with_gap(page, trim, style, gap_for_first)
-            } else {
-                0
-            }
-        });
-        let remaining_lines = lines.len() - offset;
-        if remaining_capacity == 0
-            || (remaining_lines > remaining_capacity
-                && remaining_capacity < trim.minimum_orphan_lines)
-        {
-            pages.push(empty_body_page());
-        }
-        let page_capacity = remaining_line_capacity_with_gap(
-            pages.last().expect("body page"),
-            trim,
-            style,
-            gap_for_first,
-        );
-        let mut take = remaining_lines.min(page_capacity);
-        let following = remaining_lines - take;
-        if following > 0 && following < trim.minimum_widow_lines {
-            let move_to_next = trim.minimum_widow_lines - following;
-            if take.saturating_sub(move_to_next) >= trim.minimum_orphan_lines {
-                take -= move_to_next;
-            } else {
-                pages.push(empty_body_page());
-                take = remaining_line_capacity_with_gap(
-                    pages.last().expect("body page"),
-                    trim,
-                    style,
-                    gap_for_first,
-                )
-                .min(remaining_lines);
-            }
-        }
-        if let Some(permitted) = wrapped_runs[offset..offset + take].iter().position(|runs| {
-            runs.iter()
-                .filter_map(|run| run.note_reference_id.as_ref())
-                .any(|id| {
-                    pages
-                        .plan
-                        .earliest_references
-                        .get(id)
-                        .is_some_and(|earliest| *earliest >= pages.next_flow_id)
-                })
-        }) {
-            if permitted < trim.minimum_orphan_lines {
-                pages.push(empty_body_page());
-                continue;
-            }
-            take = permitted;
-        }
-        let page_number = pages.len();
-        let page = pages.last_mut().expect("body page");
-        first_page.get_or_insert(page_number);
-        for (relative_index, line) in lines[offset..offset + take].iter().enumerate() {
-            let line_runs = wrapped_runs[offset + relative_index].clone();
-            let uses_float =
-                offset + relative_index < float_line_count && page_number == float_page;
-            let mut line_width = if uses_float {
-                available_width
-            } else {
-                default_width
-            };
-            let mut line_x = if uses_float { flow_x } else { default_x };
-            if offset == 0 && relative_index == 0 && !uses_float {
-                line_x += style.first_line_indent;
-                line_width = (line_width - style.first_line_indent.max(0.0)).max(0.0);
-            }
-            let estimated_width = measured_run_width(&line_runs, style.size);
-            let spaces = line.chars().filter(|character| *character == ' ').count();
-            let is_final_line = offset + relative_index + 1 == lines.len();
-            let word_spacing = justified_word_spacing(
-                style.alignment == "justify",
-                is_final_line,
-                false,
-                spaces,
-                estimated_width,
-                line_width,
-            );
-            let alignment_offset = match style.alignment.as_str() {
-                "center" => ((line_width - estimated_width) / 2.0).max(0.0),
-                "right" => (line_width - estimated_width).max(0.0),
-                _ => 0.0,
-            };
-            let y = if offset == 0 && relative_index == 0 {
-                next_flow_baseline_with_gap(page, trim, style, true, previous_space_after)
-            } else {
-                next_baseline(page, trim, style, false)
-            };
-            let baseline_offset_points =
-                line_baseline_offset_points(style.size, style.face, &line_runs);
-            page.lines.push(LayoutLine {
-                text: line.clone(),
-                runs: line_runs,
-                size: style.size,
-                x: line_x + alignment_offset,
-                y,
-                baseline_offset_points,
-                word_spacing,
-                character_spacing: 0.0,
-                rotation_degrees: 0.0,
-                rotation_origin_x: None,
-                rotation_origin_y: None,
-                opacity: 1.0,
-                light_text: false,
-                fill_rgb: None,
-                semantic_role: style.semantic_role,
-                artifact: false,
-                language: language.map(str::to_owned),
-                reading_order: None,
-                semantic_id: None,
-                semantic_parent_id: None,
-                source_start_utf16: None,
-                source_end_utf16: None,
-                link_page: None,
-            });
-        }
-        offset += take;
-    }
-    // Paragraph after-spacing is applied as baseline advance on the next block
-    // via next_flow_baseline/space_before, not as a synthetic artifact line.
-
-    first_page.unwrap_or_else(|| pages.len().max(1))
-}
-
-/// How the next flowing line relates to the latest wrapped Figure band it meets.
-enum FloatFlow {
-    /// No wrapped band shares the line's vertical extent.
-    Clear,
-    /// The line wraps beside the band at `(x, width)` until the band's bottom.
-    Beside(f32, f32, f32),
-    /// The band leaves this style no readable measure, so the line starts below it.
-    Blocked,
-}
-
-/// A Figure's frame width within the text measure.
-fn figure_width(available_width: f32, width_percent: f32) -> f32 {
-    let minimum = typography::defaults().figure.minimum_width_percent / 100.0;
-    available_width * (width_percent / 100.0).clamp(minimum, 1.0)
-}
-
-/// A flowing Figure's frame height, capped by the text area and by the frame width.
-fn flow_figure_height(available_height: f32, image_width: f32) -> f32 {
-    let figure = &typography::defaults().figure;
-    (available_height * figure.flow_frame_max_text_area_height_fraction)
-        .min(image_width * figure.flow_frame_max_height_to_width)
-}
-
-/// The text measure `(x, width)` on a Figure's requested wrap side, or `None`
-/// when that side, less any start indent, holds less than the minimum fraction
-/// of the text measure. The rule is relative so the editor reaches the same
-/// decision at its own line width.
-fn float_text_measure(
-    wrap: &str,
-    image_x: f32,
-    image_width: f32,
-    trim: &crate::model::Trim,
-    indent: f32,
-) -> Option<(f32, f32)> {
-    let figure = &typography::defaults().figure;
-    let gutter = figure.wrap_gutter_points;
-    let margin = trim.margin_inches * 72.0;
-    let available_width = trim.width_inches * 72.0 - margin * 2.0;
-    let right = margin + available_width;
-    let (x, side) = match wrap {
-        "Start" => (margin + indent, image_x - margin - indent),
-        "End" => (
-            image_x + image_width + gutter,
-            right - image_x - image_width,
-        ),
-        _ => return None,
-    };
-    // A small tolerance keeps exact boundary widths, such as a centered half-width
-    // Figure, on the same side of the rule as the editor's arithmetic.
-    let readable = side >= available_width * figure.minimum_wrap_side_fraction - 0.01;
-    (readable && side > gutter).then_some((x, side - gutter))
-}
-
-fn active_float_region(
-    page: &LayoutPage,
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-    previous_space_after: f32,
-) -> FloatFlow {
-    let baseline = next_flow_baseline_with_gap(page, trim, style, true, previous_space_after);
-    let line_top = baseline + style.size * 0.82;
-    let line_bottom = baseline - style.size * 0.30;
-    page.images
-        .iter()
-        .rev()
-        .find_map(|image| {
-            let wrap = image.text_wrap.as_deref()?;
-            let (band_top, band_bottom) = image.wrap_band?;
-            if line_top <= band_bottom || line_bottom >= band_top {
-                return None;
-            }
-            Some(
-                float_text_measure(wrap, image.x, image.width, trim, style.indent)
-                    .map_or(FloatFlow::Blocked, |(x, width)| {
-                        FloatFlow::Beside(x, width, band_bottom)
-                    }),
-            )
-        })
-        .unwrap_or(FloatFlow::Clear)
-}
-
-fn consumed_text_offset(full_text: &str, search_offset: usize, line: &str) -> usize {
-    let searchable = line.strip_suffix('-').unwrap_or(line);
-    full_text
-        .get(search_offset..)
-        .and_then(|remaining| {
-            remaining.find(searchable).map(|relative| {
-                let end = search_offset + relative + searchable.len();
-                // A line-final hyphen is either inserted by hyphenation or a
-                // hyphen the source already carries; the latter belongs to the
-                // consumed line, or the remainder would repeat it.
-                if searchable.len() < line.len()
-                    && full_text
-                        .get(end..)
-                        .is_some_and(|tail| tail.starts_with('-'))
-                {
-                    end + 1
-                } else {
-                    end
-                }
-            })
-        })
-        .unwrap_or(search_offset)
-}
-
-fn slice_layout_runs(source_runs: &[LayoutRun], offset: usize) -> Vec<LayoutRun> {
-    let mut cursor = 0usize;
-    let mut output = Vec::new();
-    for run in source_runs {
-        let end = cursor + run.text.len();
-        if end > offset {
-            let start = offset.saturating_sub(cursor);
-            if let Some(text) = run.text.get(start..) {
-                output.push(LayoutRun {
-                    text: text.to_owned(),
-                    ..run.clone()
-                });
-            }
-        }
-        cursor = end;
-    }
-    output
-}
-
-fn next_flow_baseline(
-    page: &LayoutPage,
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-    first_block_line: bool,
-) -> f32 {
-    next_flow_baseline_with_gap(page, trim, style, first_block_line, 0.0)
-}
-
-fn next_flow_baseline_with_gap(
-    page: &LayoutPage,
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-    first_block_line: bool,
-    previous_space_after: f32,
-) -> f32 {
-    let has_content = page
-        .lines
-        .iter()
-        .any(|line| !line.artifact && line.semantic_role != LayoutSemanticRole::Caption);
-    let gap = if first_block_line && has_content {
-        previous_space_after.max(style.space_before)
-    } else {
-        0.0
-    };
-    let previous = page
-        .lines
-        .iter()
-        .rev()
-        .find(|line| line.semantic_role != LayoutSemanticRole::Caption);
-    previous.map_or(
-        trim.height_inches * 72.0 - trim.margin_inches * 72.0 - style.size * 0.82 - gap,
-        |line| {
-            let step = (line.size * style.line_height.max(1.0))
-                .max(style.size * style.line_height.max(1.0));
-            line.y - step - gap
-        },
-    )
-}
-
-fn next_baseline(
-    page: &LayoutPage,
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-    first_block_line: bool,
-) -> f32 {
-    next_flow_baseline(page, trim, style, first_block_line)
-}
-
-fn remaining_line_capacity(
-    page: &LayoutPage,
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-) -> usize {
-    remaining_line_capacity_with_gap(page, trim, style, 0.0)
-}
-
-fn remaining_line_capacity_with_gap(
-    page: &LayoutPage,
-    trim: &crate::model::Trim,
-    style: &BlockStyle,
-    previous_space_after: f32,
-) -> usize {
-    let bottom = trim.margin_inches * 72.0 + page.footnote_height;
-    let step = style.size * style.line_height.max(1.0);
-    let first = next_flow_baseline_with_gap(page, trim, style, true, previous_space_after);
-    if first - style.size * 0.30 < bottom {
-        return 0;
-    }
-    (((first - style.size * 0.30 - bottom) / step).floor() as usize).saturating_add(1)
-}
-
-fn measured_run_width(runs: &[LayoutRun], size: f32) -> f32 {
-    runs.iter()
-        .map(|run| measure_text(run.face, &run.text, size * run.size_scale))
-        .sum()
-}
-
-fn justified_word_spacing(
-    is_justified: bool,
-    is_final_line: bool,
-    ends_paragraph: bool,
-    whitespace_count: usize,
-    measured_width: f32,
-    available_width: f32,
-) -> f32 {
-    if is_justified
-        && !is_final_line
-        && !ends_paragraph
-        && whitespace_count > 0
-        && measured_width < available_width
-    {
-        (available_width - measured_width) / whitespace_count as f32
-    } else {
-        0.0
-    }
-}
-
-fn clip_layout_runs_to_width(
-    runs: &[LayoutRun],
-    size: f32,
-    character_spacing: f32,
-    maximum_width: f32,
-) -> (String, Vec<LayoutRun>) {
-    let mut output = Vec::new();
-    'runs: for source in runs {
-        let mut clipped = source.clone();
-        clipped.text.clear();
-        for character in source.text.chars() {
-            clipped.text.push(character);
-            let character_count = output
-                .iter()
-                .map(|run: &LayoutRun| run.text.chars().count())
-                .sum::<usize>()
-                + clipped.text.chars().count();
-            let width = measured_run_width(&output, size)
-                + measure_text(clipped.face, &clipped.text, size * clipped.size_scale)
-                + character_spacing * character_count.saturating_sub(1) as f32;
-            if width > maximum_width + 0.01 {
-                clipped.text.pop();
-                if !clipped.text.is_empty() {
-                    output.push(clipped);
-                }
-                break 'runs;
-            }
-        }
-        if !clipped.text.is_empty() {
-            output.push(clipped);
-        }
-    }
-    let text = output.iter().map(|run| run.text.as_str()).collect();
-    (text, output)
-}
-
-fn runs_for_line(
-    full_text: &str,
-    source_runs: &[LayoutRun],
-    line: &str,
-    search_offset: &mut usize,
-) -> Vec<LayoutRun> {
-    let searchable = line.strip_suffix('-').unwrap_or(line);
-    let relative = full_text
-        .get(*search_offset..)
-        .and_then(|remaining| remaining.find(searchable))
-        .unwrap_or(0);
-    let line_start = *search_offset + relative;
-    let line_end = line_start + searchable.len();
-    *search_offset = line_end;
-    let mut output = Vec::new();
-    let mut run_start = 0;
-    for run in source_runs {
-        let run_end = run_start + run.text.len();
-        let start = line_start.max(run_start);
-        let end = line_end.min(run_end);
-        if start < end
-            && let Some(fragment) = run.text.get(start - run_start..end - run_start)
-        {
-            let mut fragment = fragment.to_owned();
-            if line.ends_with('-') && end == line_end {
-                fragment.push('-');
-            }
-            output.push(LayoutRun {
-                text: fragment,
-                ..run.clone()
-            });
-        }
-        run_start = run_end;
-    }
-    if output.is_empty() && !line.is_empty() {
-        output.push(LayoutRun {
-            note_reference_id: None,
-            text: line.to_owned(),
-            face: FontFace::SerifRegular,
-            underline: false,
-            strikethrough: false,
-            baseline_shift_em: 0.0,
-            size_scale: 1.0,
-            language: None,
-        });
-    }
-    output
-}
-
-fn empty_body_page() -> LayoutPage {
-    LayoutPage {
-        kind: PageKind::Body,
-        flow_page_id: None,
-        footnote_height: 0.0,
-        width_points: None,
-        height_points: None,
-        lines: Vec::new(),
-        images: Vec::new(),
-        shapes: Vec::new(),
-        paint_order: Vec::new(),
-        barcode_modules: None,
-        barcode_bounds: None,
-        page_label: None,
-        bookmark: None,
-    }
-}
-
 fn is_blockquote_role(block: &Value) -> bool {
     string(block, "styleRole").eq_ignore_ascii_case("block-quote")
 }
@@ -8843,22 +8006,6 @@ fn regular_face(family: FontFamily) -> FontFace {
     }
 }
 
-fn single_run(text: &str, face: FontFace) -> Vec<LayoutRun> {
-    (!text.is_empty())
-        .then(|| LayoutRun {
-            note_reference_id: None,
-            text: text.to_owned(),
-            face,
-            underline: false,
-            strikethrough: false,
-            baseline_shift_em: 0.0,
-            size_scale: 1.0,
-            language: None,
-        })
-        .into_iter()
-        .collect()
-}
-
 fn list_marker(block: &Value) -> String {
     let list = &block["list"];
     if list["ordered"].as_bool().unwrap_or(false) {
@@ -8911,56 +8058,6 @@ fn block_has_marks(block: &Value) -> bool {
                             .any(|run| run.get("italic").and_then(Value::as_bool).unwrap_or(false))
                     })
         })
-}
-
-fn wrap(text: &str, limit: usize) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let opportunities: BTreeSet<usize> = linebreaks(text).map(|entry| entry.0).collect();
-    let mut lines = Vec::new();
-    let mut start = 0;
-    while start < text.len() {
-        let target = text[start..]
-            .char_indices()
-            .nth(limit)
-            .map_or(text.len(), |(offset, _)| start + offset);
-        let allowed = opportunities
-            .range((start + 1)..=target)
-            .next_back()
-            .copied();
-        let (end, line) = if let Some(end) = allowed {
-            (end, text[start..end].trim().to_owned())
-        } else {
-            let natural_end = opportunities
-                .range((target + 1)..)
-                .next()
-                .copied()
-                .unwrap_or(text.len());
-            let word = text[start..natural_end].trim();
-            let syllables = hyphenate(word, Lang::English).collect::<Vec<_>>();
-            let mut prefix = String::new();
-            for syllable in syllables.iter().take(syllables.len().saturating_sub(1)) {
-                if prefix.chars().count() + syllable.chars().count() + 1 > limit {
-                    break;
-                }
-                prefix.push_str(syllable);
-            }
-            if prefix.is_empty() {
-                (target, text[start..target].trim().to_owned())
-            } else {
-                (start + prefix.len(), format!("{prefix}-"))
-            }
-        };
-        if !line.is_empty() {
-            lines.push(line);
-        }
-        start = end;
-        while start < text.len() && text.as_bytes()[start].is_ascii_whitespace() {
-            start += 1;
-        }
-    }
-    lines
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9070,6 +8167,7 @@ fn dedicated_figure_page_with_layout(
                 semantic_id: None,
                 semantic_parent_id: None,
                 text_wrap: None,
+                wrap_constraints: (0., 0.),
                 wrap_band: None,
                 accessibility_role: None,
             })
@@ -9296,6 +8394,7 @@ fn cover_layout(
                 semantic_id: None,
                 semantic_parent_id: None,
                 text_wrap: None,
+                wrap_constraints: (0., 0.),
                 wrap_band: None,
                 accessibility_role: None,
             })
@@ -9395,6 +8494,7 @@ fn digital_cover_layout(
                 semantic_id: None,
                 semantic_parent_id: None,
                 text_wrap: None,
+                wrap_constraints: (0., 0.),
                 wrap_band: None,
                 accessibility_role: None,
             })
@@ -10266,16 +9366,18 @@ mod tests {
     #[test]
     fn pagination_enforces_widow_and_orphan_minimums() {
         let trim = crate::model::Trim {
-            width_inches: 3.5,
-            height_inches: 5.0,
-            margin_inches: 1.0,
-            body_font_size_points: 30.0,
-            body_line_height: 2.5,
-            bleed_inches: 0.0,
+            geometry: crate::model::PageGeometry {
+                width_inches: 3.5,
+                height_inches: 5.0,
+                margin_inches: 1.0,
+                body_font_size_points: 30.0,
+                body_line_height: 2.5,
+                bleed_inches: 0.0,
+                minimum_widow_lines: 2,
+                minimum_orphan_lines: 2,
+            },
             mirror_margins: false,
             recto_chapter_starts: false,
-            minimum_widow_lines: 2,
-            minimum_orphan_lines: 2,
         };
         let mut pages = FlowPages::default();
         append_styled_text(
@@ -10335,16 +9437,18 @@ mod tests {
                 "sections": [{ "chapters": chapters }]
             }),
             trim: crate::model::Trim {
-                width_inches: 6.0,
-                height_inches: 9.0,
-                margin_inches: 0.75,
-                body_font_size_points: 11.0,
-                body_line_height: 1.4,
-                bleed_inches: 0.0,
+                geometry: crate::model::PageGeometry {
+                    width_inches: 6.0,
+                    height_inches: 9.0,
+                    margin_inches: 0.75,
+                    body_font_size_points: 11.0,
+                    body_line_height: 1.4,
+                    bleed_inches: 0.0,
+                    minimum_widow_lines: 2,
+                    minimum_orphan_lines: 2,
+                },
                 mirror_margins: true,
                 recto_chapter_starts: true,
-                minimum_widow_lines: 2,
-                minimum_orphan_lines: 2,
             },
             cover: None,
             assets: Vec::new(),
@@ -10421,16 +9525,18 @@ mod tests {
     #[test]
     fn named_styles_control_block_layout_without_executing_document_code() {
         let trim = crate::model::Trim {
-            width_inches: 6.0,
-            height_inches: 9.0,
-            margin_inches: 0.75,
-            body_font_size_points: 11.0,
-            body_line_height: 1.4,
-            bleed_inches: 0.0,
+            geometry: crate::model::PageGeometry {
+                width_inches: 6.0,
+                height_inches: 9.0,
+                margin_inches: 0.75,
+                body_font_size_points: 11.0,
+                body_line_height: 1.4,
+                bleed_inches: 0.0,
+                minimum_widow_lines: 2,
+                minimum_orphan_lines: 2,
+            },
             mirror_margins: true,
             recto_chapter_starts: true,
-            minimum_widow_lines: 2,
-            minimum_orphan_lines: 2,
         };
         let document = serde_json::json!({
             "styles": [{
@@ -10511,16 +9617,18 @@ mod tests {
     #[test]
     fn list_markers_are_separate_artifacts_for_every_content_alignment() {
         let trim = crate::model::Trim {
-            width_inches: 3.5,
-            height_inches: 5.0,
-            margin_inches: 0.75,
-            body_font_size_points: 11.0,
-            body_line_height: 1.4,
-            bleed_inches: 0.0,
+            geometry: crate::model::PageGeometry {
+                width_inches: 3.5,
+                height_inches: 5.0,
+                margin_inches: 0.75,
+                body_font_size_points: 11.0,
+                body_line_height: 1.4,
+                bleed_inches: 0.0,
+                minimum_widow_lines: 1,
+                minimum_orphan_lines: 1,
+            },
             mirror_margins: false,
             recto_chapter_starts: false,
-            minimum_widow_lines: 1,
-            minimum_orphan_lines: 1,
         };
         let source = "The authored list item wraps across enough lines to verify marker geometry and source ranges.";
         let block = serde_json::json!({
@@ -10635,16 +9743,18 @@ mod tests {
     #[test]
     fn mixed_heading_and_body_sizes_advance_the_vertical_cursor_without_overlap() {
         let trim = crate::model::Trim {
-            width_inches: 6.0,
-            height_inches: 9.0,
-            margin_inches: 0.75,
-            body_font_size_points: 11.0,
-            body_line_height: 1.4,
-            bleed_inches: 0.0,
+            geometry: crate::model::PageGeometry {
+                width_inches: 6.0,
+                height_inches: 9.0,
+                margin_inches: 0.75,
+                body_font_size_points: 11.0,
+                body_line_height: 1.4,
+                bleed_inches: 0.0,
+                minimum_widow_lines: 2,
+                minimum_orphan_lines: 2,
+            },
             mirror_margins: true,
             recto_chapter_starts: true,
-            minimum_widow_lines: 2,
-            minimum_orphan_lines: 2,
         };
         let mut pages = FlowPages::from(vec![empty_body_page()]);
         let chapter_heading = BlockStyle::chapter_heading(&trim);
@@ -11594,16 +10704,18 @@ mod tests {
 
     fn standard_trim() -> crate::model::Trim {
         crate::model::Trim {
-            width_inches: 6.0,
-            height_inches: 9.0,
-            margin_inches: 0.75,
-            body_font_size_points: 11.0,
-            body_line_height: 1.4,
-            bleed_inches: 0.0,
+            geometry: crate::model::PageGeometry {
+                width_inches: 6.0,
+                height_inches: 9.0,
+                margin_inches: 0.75,
+                body_font_size_points: 11.0,
+                body_line_height: 1.4,
+                bleed_inches: 0.0,
+                minimum_widow_lines: 2,
+                minimum_orphan_lines: 2,
+            },
             mirror_margins: true,
             recto_chapter_starts: false,
-            minimum_widow_lines: 2,
-            minimum_orphan_lines: 2,
         }
     }
 

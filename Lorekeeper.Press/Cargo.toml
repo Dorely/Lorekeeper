@@ -1,29 +1,28 @@
+[workspace]
+members = ["engine"]
+default-members = [".", "engine"]
+resolver = "3"
+
 [package]
 name = "lorekeeper-press"
-version = "2.1.17"
+version = "2.2.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-flate2 = "=1.1.9"
-harfrust = "=0.12.0"
-hypher = { version = "=0.1.7", default-features = false, features = ["alloc", "english"] }
-lopdf = { version = "=0.44.0", default-features = false }
-moxcms = { version = "=0.9.0", default-features = false, features = ["lut"] }
+press-engine = { path = "engine", version = "=1.0.0" }
 pdf-writer = "=0.15.0"
-png = "=0.18.1"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 sha2 = "=0.11.0"
-skrifa = "=0.42.1"
-subsetter = "=0.2.6"
-unicode-linebreak = "=0.1.5"
 unicode-segmentation = "=1.13.3"
-jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
-zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
-zune-core = { version = "=0.5.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
+zune-core = { version = "=0.5.1", default-features = false, features = ["std"] }
+lopdf = { version = "=0.44.0", default-features = false }
+png = "=0.18.1"
+jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
 tempfile = "=3.23.0"
 
 [profile.release]

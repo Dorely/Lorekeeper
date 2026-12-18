@@ -14,8 +14,7 @@ const PIXEL_PNG: &[u8] = &[
     0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 8, 215, 99, 248, 207, 192, 0, 0, 3, 1, 1,
     0, 24, 221, 141, 176, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
-const CUSTOM_FONT: &[u8] =
-    include_bytes!("../../Lorekeeper/wwwroot/fonts/nunito/Nunito-Regular.ttf");
+const CUSTOM_FONT: &[u8] = include_bytes!("../engine/assets/fonts/nunito/Nunito-Regular.ttf");
 const CUSTOM_CFF_FONT: &[u8] = include_bytes!("fixtures/lorekeeper-test-cff.otf");
 
 #[test]
@@ -30,7 +29,8 @@ fn describe_exposes_the_owned_versioned_capability_contract() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("describe JSON");
 
     assert_eq!(value["protocolVersion"], 15);
-    assert_eq!(value["rendererVersion"], "2.1.17");
+    assert_eq!(value["rendererVersion"], "2.2.0");
+    assert_eq!(value["engineVersion"], press_engine::VERSION);
     assert_eq!(
         value["profiles"],
         json!([
@@ -536,7 +536,7 @@ fn kdp_fixture_renders_pdf_17_with_complete_semantic_evidence() {
     );
     let response = response(&output);
     assert_eq!(response["protocolVersion"], 15);
-    assert_eq!(response["rendererVersion"], "2.1.17");
+    assert_eq!(response["rendererVersion"], "2.2.0");
     assert_eq!(response["status"], "completed");
     assert_eq!(response["evidence"]["validationStatus"], "validated");
     assert_eq!(response["evidence"]["pdfVersion"], "1.7");
@@ -5372,6 +5372,85 @@ fn lulu_chapters(count: usize) -> Value {
 
 fn lulu_interior_pages(response: &Value, job: &PreparedJob, kind: &str) -> usize {
     inspect(&job.artifact(response, kind)).page_count
+}
+
+// These are immutable 2.1.17 artifact packages, not editable project inputs.
+// Exercise current adapter policy against their actual raw PDF boxes.
+#[test]
+fn archived_paperbacks_match_adapter_options_and_engine_inspection() {
+    use lorekeeper_press::{model::RenderRequest, pdf};
+    for (folder, key, ink, width, height, count) in [
+        (
+            "falanaras-blood-knight",
+            "lulu-pb-bw-60-white",
+            "BlackAndWhite",
+            6.0,
+            9.0,
+            354,
+        ),
+        (
+            "my-dad-the-lighthouse-keeper",
+            "lulu-pb-premcolor-80-white",
+            "Color",
+            8.5,
+            11.0,
+            34,
+        ),
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples")
+            .join(folder);
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["profile"]["profileId"], key);
+        let mut job = PreparedJob::new("lulu-print-v1");
+        configure_lulu_job(
+            &mut job,
+            "PersonalUse",
+            "VendorSku",
+            (
+                key,
+                "Lulu",
+                "Paperback",
+                "PrintedCover",
+                &["perfect-bound-outside"],
+            ),
+        );
+        job.request["ink"] = json!(ink);
+        job.request["trim"]["widthInches"] = json!(width);
+        job.request["trim"]["heightInches"] = json!(height);
+        job.request["trim"]["bleedInches"] = json!(0.125);
+        job.request["cover"]["bleedInches"] = json!(0.125);
+        let request: RenderRequest = serde_json::from_value(job.request).unwrap();
+        let model = &request.print_artifact_profile.as_ref().unwrap().spine_model;
+        let spine = (model.base_inches + model.inches_per_page.unwrap() * count as f32) * 72.;
+        let interior = pdf::interior(&request, false, false);
+        let cover = pdf::cover(
+            &request,
+            false,
+            false,
+            interior.width * 2. + spine,
+            interior.height,
+            spine,
+        );
+        for (name, expected, pages) in [
+            ("interior.pdf", interior, count),
+            ("outside-cover.pdf", cover, 1),
+        ] {
+            let path = dir.join(name);
+            let file = manifest["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["path"] == name)
+                .unwrap();
+            let bytes = fs::read(&path).unwrap();
+            assert_eq!(file["sha256"], hex_hash(&bytes));
+            assert_eq!(file["byteLength"], bytes.len());
+            assert_eq!(Document::load_mem(&bytes).unwrap().get_pages().len(), pages);
+            press_engine::inspect::validate(&path, &expected).unwrap();
+        }
+    }
 }
 
 #[test]

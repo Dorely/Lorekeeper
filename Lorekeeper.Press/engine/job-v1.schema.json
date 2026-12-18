@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Press flow job v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "masters",
+    "styles",
+    "sections"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string"
+    },
+    "grayscale": {
+      "type": "boolean"
+    },
+    "masters": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/master"
+      }
+    },
+    "styles": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/style"
+      }
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/image"
+      },
+      "minItems": 0,
+      "maxItems": 128
+    },
+    "fonts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/font"
+      },
+      "minItems": 0,
+      "maxItems": 64
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/section"
+      },
+      "minItems": 1,
+      "maxItems": 10000
+    }
+  },
+  "$defs": {
+    "master": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height",
+        "margin"
+      ],
+      "properties": {
+        "width": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 14400
+        },
+        "height": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 14400
+        },
+        "margin": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "size",
+        "lineHeight"
+      ],
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 14400
+        },
+        "lineHeight": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "spaceBefore": {
+          "type": "number",
+          "minimum": 0
+        },
+        "firstLineIndent": {
+          "type": "number",
+          "minimum": 0
+        },
+        "align": {
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ]
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "master",
+        "blocks"
+      ],
+      "properties": {
+        "master": {
+          "type": "string"
+        },
+        "start": {
+          "enum": [
+            "next",
+            "odd",
+            "even"
+          ]
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "block": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "style",
+            "runs"
+          ],
+          "properties": {
+            "type": {
+              "const": "paragraph"
+            },
+            "style": {
+              "type": "string"
+            },
+            "runs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              },
+              "minItems": 1,
+              "maxItems": 256
+            },
+            "breakBefore": {
+              "type": "boolean"
+            },
+            "keepWithNext": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "asset"
+          ],
+          "properties": {
+            "type": {
+              "const": "imagePage"
+            },
+            "asset": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,94}[A-Za-z0-9_-])?$"
+            },
+            "alt": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "underline": {
+          "type": "boolean"
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "relativePath",
+        "byteLength",
+        "sha256",
+        "mediaType",
+        "widthPixels",
+        "heightPixels"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,94}[A-Za-z0-9_-])?$"
+        },
+        "relativePath": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,94}[A-Za-z0-9_-])?$"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33554432
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "mediaType": {
+          "enum": [
+            "image/png",
+            "image/jpeg"
+          ]
+        },
+        "widthPixels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16000
+        },
+        "heightPixels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16000
+        }
+      }
+    },
+    "font": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "relativePath",
+        "byteLength",
+        "sha256",
+        "mediaType",
+        "familyKey",
+        "weight",
+        "italic",
+        "embeddingRightsConfirmed"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,94}[A-Za-z0-9_-])?$"
+        },
+        "relativePath": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,94}[A-Za-z0-9_-])?$"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33554432
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "mediaType": {
+          "enum": [
+            "font/otf",
+            "font/ttf"
+          ]
+        },
+        "familyKey": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,94}[A-Za-z0-9_-])?$"
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "embeddingRightsConfirmed": {
+          "const": true
+        }
+      }
+    }
+  }
+}

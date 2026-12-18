@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "masters": {
+    "card": {
+      "width": 312,
+      "height": 90,
+      "margin": 9
+    }
+  },
+  "styles": {
+    "label": {
+      "family": "mono",
+      "size": 14,
+      "lineHeight": 1.25
+    }
+  },
+  "sections": [
+    {
+      "master": "card",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "style": "label",
+          "runs": [
+            {
+              "text": "PLATFORM 4",
+              "bold": true
+            },
+            {
+              "text": "   08:45"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "style": "label",
+          "runs": [
+            {
+              "text": "Northbound  /  Gate C"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

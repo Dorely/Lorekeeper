@@ -16,6 +16,22 @@ pub struct InspectionEvidence {
 }
 
 pub fn validate(path: &Path, expected: &PdfOptions) -> Result<InspectionEvidence, Diagnostic> {
+    validate_boxes(path, expected, None)
+}
+
+/// Check every submitted media, trim and bleed box against the corresponding master.
+pub fn validate_flow(
+    path: &Path,
+    output: &crate::job::Output,
+) -> Result<InspectionEvidence, Diagnostic> {
+    validate_boxes(path, &output.options, Some(&output.page_sizes))
+}
+
+fn validate_boxes(
+    path: &Path,
+    expected: &PdfOptions,
+    masters: Option<&[(f32, f32)]>,
+) -> Result<InspectionEvidence, Diagnostic> {
     let document = Document::load(path).map_err(|error| {
         Diagnostic::error(
             "PRESS_PDF_INVALID",
@@ -66,6 +82,12 @@ pub fn validate(path: &Path, expected: &PdfOptions) -> Result<InspectionEvidence
         ));
     }
     let pages = document.get_pages();
+    if masters.is_some_and(|sizes| sizes.len() != pages.len()) {
+        return Err(Diagnostic::error(
+            "PRESS_PDF_PAGE_TREE_INVALID",
+            "Unexpected page count.",
+        ));
+    }
     if pages.is_empty() {
         return Err(Diagnostic::error(
             "PRESS_PDF_PAGE_TREE_INVALID",
@@ -126,7 +148,11 @@ pub fn validate(path: &Path, expected: &PdfOptions) -> Result<InspectionEvidence
             ),
         ] {
             let actual = inherited(&document, page, key).and_then(object_rect);
-            let valid_mixed_box = expected.allow_mixed_page_boxes
+            let expected_box = masters.map_or(expected_box, |sizes| {
+                [0., 0., sizes[page_index].0, sizes[page_index].1]
+            });
+            let valid_mixed_box = masters.is_none()
+                && expected.allow_mixed_page_boxes
                 && actual.is_some_and(|actual| {
                     actual[0].abs() < 0.01
                         && actual[1].abs() < 0.01

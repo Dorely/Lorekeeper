@@ -1,8 +1,9 @@
 # Lorekeeper modernization
 
-**Status** — Phase 1 is complete. The [document decision and migration plan](decisions/0004-manuscript-format.md)
+**Status** — Phases 1 and 2 are complete. The [document decision and migration plan](decisions/0004-manuscript-format.md)
 select constrained XHTML and separate CSS. The current writer remains v7.
-Phase 2, independent Press, is next. See the [architecture map](architecture.md)
+[Independent Press](decisions/0005-independent-press.md) now builds on its own.
+Phase 3, interactive typesetting, is next. See the [architecture map](architecture.md)
 for what ships today and [VISION](../VISION.md) for product goals.
 
 The order matters. Prove the book can be represented, typeset and edited before
@@ -77,9 +78,15 @@ costs again before committing to a new format.
 
 ## 2. Independent Press
 
+**Result** — [Press engine 1.0.0](../Lorekeeper.Press/engine/README.md)
+accepts flow jobs through the library and standalone CLI. Lorekeeper's
+2.2.0 adapter uses the shared compositor and PDF writer for its richer
+book jobs. The [extraction record](decisions/0005-independent-press.md)
+covers the isolated build, raw PDF comparison, limits and rollback.
+
 Extract the reusable engine from the existing Rust implementation. Start at the
 [request model](../Lorekeeper.Press/src/model.rs), [renderer](../Lorekeeper.Press/src/renderer.rs)
-and [font loader](../Lorekeeper.Press/src/font.rs).
+and [font loader](../Lorekeeper.Press/engine/src/font.rs).
 
 - Publish a versioned job schema, minimal example, library API and standalone
   CLI contract. Specify units, content and style primitives, page masters,
@@ -107,7 +114,7 @@ distribution are separate decisions.
 
 **This is the decision point for the rewrite.** Today a [chapter preview](../Lorekeeper/Composition/ChapterPreviewService.cs)
 can lay out a chapter outside its book, [Read](../Lorekeeper/Components/Pages/Projects/ChapterReadPreview.razor)
-paints browser text and the [PDF writer](../Lorekeeper.Press/src/pdf.rs) can
+paints browser text and the [PDF writer](../Lorekeeper.Press/engine/src/pdf.rs) can
 shape text again. Matching font names and CSS cannot establish parity.
 
 1. Give Press a single immutable page result keyed by document revision,
