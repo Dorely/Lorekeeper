@@ -28,7 +28,7 @@ using SkiaSharp;
 
 namespace Lorekeeper.Tests;
 
-public sealed class ProjectImportJobIntegrationTests
+public sealed partial class ProjectImportJobIntegrationTests
 {
     private static readonly ConditionalWeakTable<AppDbContext, IAppDatabaseOperationFactory> Databases = new();
 

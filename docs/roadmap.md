@@ -1,9 +1,8 @@
 # Lorekeeper modernization
 
-**Status** — Phase 1 is in progress. The [isolated conversion experiment](manuscript-profile.md#isolated-conversion-experiment)
-demonstrates exact v7 recovery for synthetic manuscripts. The short ID
-decision applies to new content. Broader migration rehearsals, performance
-measurements and downstream checks remain open. See the [architecture map](architecture.md)
+**Status** — Phase 1 is complete. The [document decision and migration plan](decisions/0004-manuscript-format.md)
+select constrained XHTML and separate CSS. The current writer remains v7.
+Phase 2, independent Press, is next. See the [architecture map](architecture.md)
 for what ships today and [VISION](../VISION.md) for product goals.
 
 The order matters. Prove the book can be represented, typeset and edited before
@@ -38,6 +37,12 @@ the explicit break instruction.
 
 ## 1. Document architecture
 
+**Result** — The [80,000-word sample](decisions/0004-manuscript-format.md#evidence-and-tradeoffs)
+used 69.6% fewer raw bytes and 16.3% fewer gzip bytes with matching short keys.
+The prototype allocated more memory on read. The [disposable rehearsal](decisions/0004-manuscript-format.md#complex-chapter-and-recovery-rehearsal)
+verified conversion, edits, anchors, assets and replay. Production recovery
+and layout parity remain later gates.
+
 Trace one ordinary paragraph and one complex chapter from
 [manuscript v7](../Lorekeeper/Manuscripts/ManuscriptModels.cs) through the
 [codec](../Lorekeeper/Manuscripts/ManuscriptCodec.cs), editor, save, history,
@@ -49,7 +54,7 @@ document cost from repeated transfer, receipts, indexing and history work.
 
 - Evaluate constrained XHTML with embedded semantics and separate CSS against
   the compact block and plain text alternatives. Use the
-  [draft profile](manuscript-profile.md) to check feature coverage, identity
+  [document profile](manuscript-profile.md) to check feature coverage, identity
   costs and conversion risks. Keep the editor's internal tree and page
   coordinates out of the durable format.
 - Specify stable block IDs, offset units, Unicode boundaries, split/join rules

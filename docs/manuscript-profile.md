@@ -1,7 +1,8 @@
 # Manuscript XHTML and CSS profile
 
-**Phase 1 proposal, revision 1.** A [test-only experiment](#isolated-conversion-experiment)
-exercises the proposed representation. No reader, writer or migration for this profile has shipped.
+**Phase 1 design, revision 1.** The [format decision](decisions/0004-manuscript-format.md)
+records the measurements, migration plan and limits of the [test-only experiment](#isolated-conversion-experiment).
+No reader, writer or migration for this profile has shipped.
 [Manuscript v7](schemas/manuscript-v7.schema.json) remains authoritative.
 This is a storage and editing design for Lorekeeper. A generic Press job is a
 separate contract in [Phase 2](roadmap.md#2-independent-press).
@@ -106,7 +107,7 @@ not timings or measurements of existing books.
 |---|---:|---:|---|
 | Omitted | 0 | 129,800 | Best for reading and ID-free input |
 | Three-character local counter | 9 | 138,800 | Needs allocation history across restore, offline copies and release forks |
-| Short independent key | 17 | 146,800 | Proposed default for new editable blocks |
+| Short independent key | 17 | 146,800 | Chosen for new editable blocks in the replacement format |
 | Existing 32-character key | 38 | 167,800 | Safest for migrated references |
 
 A separate ordered vector of keys can remove visible attributes, but would
@@ -402,7 +403,7 @@ layout and sync metadata out of the fragment.
    collapses some false values to absent. Preserve the actual stored intent.
    A conversion cannot infer an explicit override that was already discarded.
 
-### Acceptance checklist for the future prototype
+### Acceptance checklist before production use
 
 | Case | Evidence required before switching writers |
 |---|---|
@@ -418,8 +419,9 @@ layout and sync metadata out of the fragment.
 
 Run the [round-trip cases](../Lorekeeper.Tests/ManuscriptProfile/ProfileRoundTripTests.cs)
 with `dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj --filter "FullyQualifiedName~ProfileRoundTripTests"`.
-All code lives in the test assembly. The experiment has no application
-registration, database writes, asset reads or changes to project files.
+All prototype code lives in the test assembly. The codec cases operate in
+memory. The separate [migration rehearsal](decisions/0004-manuscript-format.md#complex-chapter-and-recovery-rehearsal)
+uses disposable SQLite, synthetic assets and a temporary snapshot directory.
 
 1. Serialize a synthetic document using the production v7 codec and read it
    back with owner and revision checks. Validate style references.
@@ -463,7 +465,7 @@ They establish the size of this prose example only.
   cross-project remapping and independent history branches remain untested.
   Existing v7 identities survive conversion, including those produced by
   the current editing services.
-- The fixtures exercise the manuscript and named style contracts. Real
-  archives, annotations, linked assets, pending edits, database recovery,
-  document exports and rendered page fidelity require separate rehearsals.
-  Keep the existing writer authoritative until those gates are met.
+- Synthetic archive import, annotation rebasing, linked image remapping,
+  transaction rollback and receipt replay are covered. Production migration,
+  restart recovery, document exports and rendered page fidelity still need
+  separate rehearsals. Keep the existing writer authoritative until cutover.

@@ -222,9 +222,10 @@ unrelated feature entities, project exports, assistant tool payloads, or logs.
 Authoring sessions and batch receipts are durable rows. One SQLite
 transaction validates a multi-target batch, applies all targets, advances its
 session sequence, and inserts the request-hash receipt; same identity returns
-the receipt only when the hash matches. Receipts remain until client
-reconciliation acknowledgment. Undo/Redo uses its history-request ID as the
-durable batch ID, so response-loss retry resolves the committed receipt before
+the receipt only when the hash matches. Client reconciliation sets
+`AcknowledgedAt` and leaves the stored receipt in place. Undo/Redo uses its
+history-request ID as the durable batch ID, so response-loss retry resolves
+the committed receipt before
 reserving another cursor move. Checkpoint, restore/sync, publishing, assistant,
 and similar consumers invoke the authoring mutation fence rather than reading
 through a dirty registered client.
