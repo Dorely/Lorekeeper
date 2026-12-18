@@ -2,7 +2,7 @@
 
 ## When to read
 
-Read this chapter completely when a task changes LLM connections, model
+Consult this chapter when a task changes LLM connections, model
 discovery, chat or vision transports, OpenAI account authorization, embeddings, web-search or
 web-fetch providers, image-generation transport, provider settings, request
 timeouts, retries, queues, hosted workers, notifiers, cancellation, or restart
@@ -799,11 +799,9 @@ atomic artifact semantics are detailed in [Press production](press-production.md
 
 ## Relevant verification
 
-Compile and run permitted data-safety tests after provider or worker source
-changes. Static inspection must confirm registration lifetime, startup-gate use,
+Static inspection must confirm registration lifetime, startup-gate use,
 fresh scope/database-operation boundaries, cancellation propagation, fail-safe
-redaction before any log sink, and no credential logging outside the
-Development-only dev-log layer. A successful build is not evidence that OAuth,
+redaction before any log sink, and no credential logging in any environment. A successful build is not evidence that OAuth,
 provider calls, embeddings, web search, guarded fetching, or image generation
 works.
 

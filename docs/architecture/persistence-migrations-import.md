@@ -58,7 +58,7 @@ conversation provenance while renaming their runtime ownership to World. It adds
 one empty WorldBrief row per existing project, with Markdown Content and a
 concurrency Revision. New projects create an empty brief.
 
-Archive-record schema 4 carries WorldBrief in both full and non-structural
+Archive-record schema 4 introduced WorldBrief in both full and non-structural
 documents. Record predecessors and legacy JSON adapt to an empty brief. Import
 fills an empty destination brief, preserves an identical brief, and refuses
 conflicting nonempty content inside the rollback-safe transaction. Graph voice
@@ -688,12 +688,11 @@ physical jobs are not recovered into the current scoped render queue.
 
 ## Relevant verification
 
-Persistence and import/migration changes require the solution build and the
-approved data-safety tests:
+Follow the [verification policy](validation-documentation.md) for the build
+and preservation suite. To isolate project-reference cases during development,
+use the following filter.
 
 ```powershell
-dotnet build Lorekeeper.sln
-dotnet test Lorekeeper.Tests\Lorekeeper.Tests.csproj
 dotnet test Lorekeeper.Tests\Lorekeeper.Tests.csproj --no-restore -c Release --filter "FullyQualifiedName~ProjectReferenceMigrationTests|FullyQualifiedName~V25ExportPreservesRectoSettingsWarnsAndDoesNotInferProjectReferences"
 ```
 
@@ -712,11 +711,6 @@ EF migrations are unchanged and that every new schema change has a forward
 migration. Do not run destructive restore/delete operations as part of routine
 documentation or source verification.
 
-The repository’s approved .NET tests are limited to the data-safety core:
-startup database migration, versioned project import/export, archive and history
-preservation and fail-closed behavior, and recovery. The validation chapter owns
-this boundary. Do not add UI, assistant, ordinary service, provider, packaging,
-or runtime-behavior suites outside it.
 Provider calls, OAuth, embeddings, search, image generation, publication output,
 packaging, and OS-specific behavior require explicit integration exercise before
 claiming they work.

@@ -1,11 +1,9 @@
 # Unified composition manual acceptance checklist
 
-Manual acceptance status: NOT EXECUTED. Browser automation and screenshots are
-intentionally not run as part of this documentation pass.
-
-Use this checklist after automated migration, editor, Press, build, and startup
-verification. The Core Book Publish-workspace checks below are authorized for
-the live test project; terminate the browser host after the run.
+This checklist records scenarios, not authorization or results. Follow the
+[validation policy](architecture/validation-documentation.md) and obtain
+explicit authorization for the intended exercise. Use disposable synthetic
+projects and stop the hosts and helpers started for the run.
 
 ## Core Book and publication releases
 

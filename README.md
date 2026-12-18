@@ -833,7 +833,8 @@ dotnet run --project Lorekeeper --launch-profile electron-installed-data
 
 This profile sets `Persistence:BlockSchemaMigrations`, so startup stops without
 changing anything when the build's EF migrations differ from the database's.
-Test schema changes against the repository database instead. A Store install
+Use a disposable database copy for schema changes. The repository development
+database may contain real projects. A Store install
 whose data Windows virtualized into package storage is not reached by this
 profile.
 

@@ -1,183 +1,100 @@
 # Validation and documentation
 
-## When to read
+## What to test
 
-Read this chapter completely before selecting verification for a code,
-configuration, persistence, editor, renderer, packaging, or documentation change.
-Read it whenever a task changes build tooling, test projects, launch profiles,
-release scripts, native dependencies, public claims, architecture chapters,
-research briefs, decisions, or contributor/agent instructions.
+Keep a regression test when **all three** conditions hold.
 
-This is the verification-policy owner. Other chapters name feature-specific risks
-and route here for the commands and claim boundaries. When a task touches a
-feature, read its owning chapter first; this chapter does not replace impact
-analysis or feature contracts.
+1. The guarantee should survive a change of UI, implementation or product workflow.
+2. A plausible failure would have serious consequences or be difficult to detect
+   or repair, such as lost edits, unauthorized access or an incorrect printed book.
+3. A small, repeatable check at the owning boundary can distinguish success from
+   failure using an independent expectation.
 
-## Scope and ownership
+Use this rule when deciding whether to add, keep or replace a test. For a new
+case, explain the failure it prevents in the test name or change description.
+There is no coverage quota, test-per-feature rule or requirement to reproduce
+every bug in a fixture.
 
-This chapter owns the repository's validation levels, permitted automated-test
-scope, startup and desktop smoke checks, native Press checks, release/package
-verification, integration-claim rules, and documentation source-of-truth
-hierarchy. It also owns how the routed architecture map is maintained and how
-research and architecture decisions relate to current code.
+| Usually worth protecting | What the test should prove |
+|---|---|
+| Data safety | A failed migration leaves a usable recovery copy. A round trip preserves text, asset references and annotations. |
+| Authority and integrity | A revoked grant cannot change another project. An asset path cannot escape its root. |
+| Durable protocols | Replaying an acknowledged save cannot apply it twice. An interrupted save leaves the rich draft recoverable. |
+| Typesetting and PDF | A shaped run retains its glyph positions and selectable text in the PDF. A cancelled job cannot promote a partial artifact. |
 
-Validation must be proportional to impact and must use the relevant checks below.
-A successful check establishes only its stated boundary. Compilation is not an
-OAuth test; an HTTP startup is not an Electron/package test; and renderer unit
-tests are not vendor acceptance. Report unperformed integrations instead of
-promoting assumptions to verified behavior.
+Do not automate UI behavior, component trees, clicks, markup, screenshots or
+visual snapshots. Layout coordinates and PDF structure are output contracts.
+Keep changing domain rules, prompts, ranking, defaults and ordinary orchestration
+out of the suite by default. For example, a test can protect lossless style
+round trips while leaving the preferred heading size free to change.
 
-The repository has intentionally narrow automated-test boundaries. Press
-conformance tests map to the native renderer evidence matrix and verify PDF-spec
-parity. `Lorekeeper.Tests` is limited to the data-safety core: startup database
-migration, versioned project import/export, archive, and history preservation
-and automatic conflict/error resolution, and recovery. **Automated tests outside those two
-scopes are forbidden.** Do not create new test projects, suites, or one-off test
-harnesses anywhere else merely because a feature would normally invite one; a
-request to add tests does not broaden this boundary unless the user explicitly
-changes it. Areas outside the boundary are validated by the build, static
-inspection, and user-authorized manual checks.
+Prefer a focused case through production code with synthetic data. Keep
+application cases in [Lorekeeper.Tests](../../Lorekeeper.Tests/) and renderer
+evidence with Press. Introduce a separate suite only for a distinct runtime or
+contract that existing tooling cannot exercise. Avoid duplicate matrices and
+fixtures that calculate their expectations with the implementation under test.
+Retire obsolete expectations with the contract change and explain why. Preserve
+coverage for supported historical inputs and recovery.
 
-Manual and UI validation — startup smoke checks, Electron checks, browser/UI
-checks, screenshots, and interactive provider or Word exercises — requires the
-user's explicit authorization before it is performed. Do not claim an external
-provider or rendered UI was exercised unless that authorized integration check
-actually ran.
+## Selecting verification
 
-External Access acceptance uses real MCP clients and fresh supported client
-sessions, actual skill installation/discovery, and disposable application data.
-It does not introduce a general protocol harness or mocked integration evidence.
-Migration and atomic receipt/content preservation tests belong to the existing
-data-safety suite. Record each exercised host, provider, surface, transfer and
-permission boundary separately; missing configuration and native capture failures
-remain unperformed checks. The dated [MCP acceptance record](../evidence/mcp-acceptance-2026-10-26.md)
-records the current evidence and its limitations.
+Check the final state. Combine rows for changes that cross boundaries. Broaden
+to the full affected suite when a change touches shared infrastructure, migration
+or recovery, or when a narrower selection cannot establish safety.
 
-## Current architecture and invariants
+| Change | Checks |
+|---|---|
+| Documentation and instructions only | Static review. Check links, paths, commands and claims against source, search for conflicting guidance, inspect the diff and run `git diff --check`. No builds or test runs. |
+| .NET or Razor | `dotnet build Lorekeeper.sln` and relevant existing tests. For example, isolate restore cases with `dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj --filter "FullyQualifiedName~ProjectVersionRestoreTests"`. If no durable contract is affected, build and source review suffice. |
+| JavaScript or client assets | Syntax-check changed scripts in the correct module mode, inspect callers and generated assets, and run the owning build where applicable. Follow the semantic editor instructions below for its bundle. |
+| Native Press | Format, lint and run the relevant locked conformance cases. Run the full suite for protocol, shared layout or PDF changes. Build the solution for integration or packaged runtime changes. |
+| Configuration, dependencies or delivery | Check bindings and consumers, parse changed scripts, inspect workflow permissions, verify affected builds, locks, notices and packaging inputs. Use the release checks below for the affected targets. |
+| Phase completion and release | Run all suites against the integrated result, including the client build and static checks. Report unresolved acceptance gaps before advancing. |
 
-### Documentation hierarchy and routed reading
+For the current full run, use `dotnet build Lorekeeper.sln`, run
+`dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj`, and run the semantic
+editor and Press commands below. Include any new runtime's checks when adopted.
+For a release, use the driver's single preflight on the exact version commit.
+It runs the solution build, application tests,
+`tools/distribution/Export-ThirdPartyNotices.ps1 -CheckOnly` and locked Press
+tests. Count those results once. Complete remaining checks and target-specific
+packaging verification separately. Never publish to test the workflow.
 
-Documentation is authoritative by responsibility:
+Use the [.NET 10 SDK](../../global.json), Node.js 22.12 or later for desktop
+builds and [Rust 1.97.1](../../Lorekeeper.Press/rust-toolchain.toml) for Press.
 
-1. [`VISION.md`](../../VISION.md) defines product direction and success criteria.
-   It is not evidence that planned capabilities are implemented.
-2. [`docs/architecture.md`](../architecture.md) is the compact mandatory index. It
-   states current status, global invariants, source-of-truth rules, and routes a
-   task's concepts and paths to the detailed chapters in this directory.
-3. Each architecture chapter owns current contracts and key file families for one
-   coherent responsibility. Relevant chapters are conditionally mandatory, not
-   optional background reading.
-   The version-history owner chapter covers deterministic Git snapshots,
-   checkpoint/restore, clone import, and explicit remote synchronization.
-4. [`README.md`](../../README.md) describes user-facing capabilities, setup, run,
-   packaging, release/update behavior, and local-data expectations.
-5. [`docs/research/`](../research/) keeps sourced requirements that still
-   govern current behavior. [`docs/decisions/`](../decisions/) keeps decisions
-   that still shape the current runtime, and [`docs/evidence/`](../evidence/)
-   keeps the trailer QA and sharing audit. None of them is proof of
-   current implementation.
+### Manual and integration evidence
 
-The repository does not keep roadmaps, plans, handoffs, superseded decisions, or
-retired spike evidence; Git history retains them.
+Get explicit user authorization before startup, manual or UI validation,
+screenshots, or live integrations including provider, MCP client and Word
+exercises. This also applies at phase and release boundaries. Use disposable
+synthetic data and isolated storage, avoid occupied ports and stop only processes
+you started. Electron is the default debug target. Use the explicit `http`
+profile at `http://localhost:1455` for browser checks.
 
-At session start, read `VISION.md` and the architecture index completely. Inspect
-the repository to establish the actual impact area, then read every routed chapter
-completely before substantive planning or editing. If investigation expands the
-impact area, read the newly implicated chapters before proceeding. Search source
-and inspect callers/consumers even when the architecture map names an entry point;
-the map explains ownership and navigation but is not an exhaustive file inventory
-or proof that a feature exists.
+State which integrations, platforms and outputs were actually exercised and
+which remain unverified. Local protocol checks cannot demonstrate a real client
+session. For External Access, record fresh client sessions, skill discovery,
+transfers and permission boundaries separately, as in the
+[MCP acceptance record](../evidence/mcp-acceptance-2026-10-26.md).
 
-A changed file does not automatically require a new documentation row. Update the
-owning chapter when a change adds, removes, renames, or materially repurposes an
-architectural entry point or file family, or changes that chapter's contract,
-responsibility, data flow, security posture, platform behavior, or verification.
-Keep one primary owner for each file/family. Other chapters should link to that
-owner and name only the dependency necessary to understand their own contract.
-This prevents duplicate descriptions from drifting.
+## Documentation ownership
 
-Update README for user-facing capability, requirement, setup, run, package,
-release, update, or local-data changes. Update `VISION.md` only for an intentional
-product-direction or scope change. Applied EF migration files are immutable.
-Delete research, decisions, and evidence once they no longer describe the
-current product rather than keeping them as history. Remove stale examples,
-comments, settings, and instructions in the same change that makes them obsolete.
+- [AGENTS.md](../../AGENTS.md) owns the working agreement. This chapter owns
+  verification. Domain chapters identify risks and checks specific to their area.
+- [VISION.md](../../VISION.md) owns direction. Keep the active roadmap separate
+  from the [architecture map](../architecture.md) and its current contracts.
+  Mark proposals and decisions clearly. Confirm implementation in source.
+- Update the owning chapter for changed contracts, data flow, security, platform
+  behavior or important entry points. Link to it from consumers. Update the map
+  when routing or global invariants change and [README](../../README.md) for
+  user-facing behavior, setup, packaging or data changes.
+- Keep [research](../research/), [decisions](../decisions/) and
+  [evidence](../evidence/) scoped to their inputs and date. Retain material
+  needed to reproduce a decision or check a supported version. Retire stale
+  instructions and completed planning detail once incorporated.
 
-Documentation-only work must validate every referenced local path, configuration
-key, launch profile, and command. The repository intentionally has no separate
-documentation manifest or validation program; use targeted searches, direct path
-checks, command help/dry inspection where safe, and diff review.
-
-### Repository readiness and completion
-
-Work on whatever branch is already checked out. Before beginning new work, if
-the current branch is not `main`, merge the latest `main` into it first.
-
-Existing changes belong to the user unless proved otherwise. Inspect every diff;
-never discard, hide, overwrite, or mix unrelated unfinished work into a feature.
-If existing changes form coherent prior work, finish their verification and
-documentation, then commit them before beginning a new feature. Completed work
-includes current documentation, removal of obsolete runtime paths, the relevant
-verification, full-diff inspection, one focused commit per completed feature,
-and a clean post-commit working tree. Applied EF migrations remain immutable
-history.
-
-Before completion, search again for obsolete names and paths, inspect all callers
-of changed contracts, run `git diff --check`, and compare documentation claims to
-the resulting code. Stage only the feature's files. Do not amend, squash,
-force-push, or otherwise rewrite history unless explicitly requested.
-
-### Baseline toolchain and normal source verification
-
-The source toolchain is:
-
-- .NET 10 SDK, pinned by [`global.json`](../../global.json);
-- Node.js 22.12 or later for Electron.NET desktop builds and packaging; and
-- Rust 1.97.1, pinned by
-  [`Lorekeeper.Press/rust-toolchain.toml`](../../Lorekeeper.Press/rust-toolchain.toml),
-  for source builds of the native renderer.
-
-Completion requires a successful `dotnet build Lorekeeper.sln` and passing
-remaining tests — `dotnet test Lorekeeper.Tests\Lorekeeper.Tests.csproj`, and
-`cargo test` in `Lorekeeper.Press` when Press sources change. There is no
-automated commit gate; this completion rule applies to the final state of the
-change.
-
-Manual and UI validation — startup smoke checks, Electron checks, browser/UI
-checks, screenshots, and interactive provider or Word exercises — requires the
-user's explicit authorization before it is performed. When authorized, use the
-explicit `http` profile (`http://localhost:1455`) for browser checks or the
-`electron` profile for the desktop shell, always terminate what you start, and
-do not start a competing host on a port a user-owned debug instance occupies.
-Electron remains the primary/default debug target. An HTTP startup does not
-validate the Electron bridge, update integration, packaged data paths, or
-native window behavior.
-
-### Data-safety tests
-
-[`Lorekeeper.Tests`](../../Lorekeeper.Tests/) is the automated-test boundary for
-application data safety: startup database migration, versioned project
-import/export, archive, and history preservation and fail-closed behavior, and
-recovery. Fixtures must exercise the same production boundaries as the app; do
-not create a parallel migration sequence or a generic unit-test suite for test
-convenience.
-
-Run the kept suite with:
-
-```powershell
-dotnet test Lorekeeper.Tests\Lorekeeper.Tests.csproj
-```
-
-It covers manuscript/page/composition/Core/release migrations, annotation and
-chat preservation, source-evidence and project-reference cutovers, protected
-backup/recovery, current/legacy import adaptation, identifier remapping, warning
-behavior, foreign keys, whole-import rollback, guarded OpenAI credential
-migration, retained-source conversion, streamed archive/history closure and
-restoration, and citation preservation with fail-closed import rejection. It is
-not a home for assistant, UI, ordinary service, provider behavior, or formatting
-suites, and no permitted test may substitute a simulated external integration
-for target-specific evidence. Tests outside this boundary and the Press
-conformance suite are forbidden.
+## Component and release procedures
 
 ### Semantic editor verification
 
@@ -200,16 +117,17 @@ esbuild's exact output even when Windows Git enables `core.autocrlf`.
 ### Press conformance verification
 
 `Lorekeeper.Press` owns the paperback/PDF production runtime and its evidence
-suite. Tests may be added only when they map to requirements in the Press
-conformance evidence matrix, including protocol, containment, atomicity,
-cancellation, determinism, typography, layout, raw-PDF, and adversarial evidence.
-Run:
+suite. For new guarantees, define the requirement and failing case first.
+Map conformance cases to the [evidence matrix](../research/lorekeeper-press-requirements.md).
+Use a test filter for focused checks. For the full native run use the following
+commands from the repository root.
 
 ```powershell
-Set-Location Lorekeeper.Press
+Push-Location Lorekeeper.Press
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
+Pop-Location
 ```
 
 `dotnet build Lorekeeper.sln` also builds and packages the exact locked native
@@ -441,20 +359,19 @@ the application passes the prepared assets through its existing request contract
 Approved migration/import fixtures cover historical
 print-resample reclassification, preparation-job preservation, v31 full and
 non-structural round trips, parent remapping/missing-parent rejection, legacy
-cover-description adaptation, and snapshot-schema-v7 restore preservation. Ordinary publication
-service or UI tests remain outside the automated-test boundary; actual package
+cover-description adaptation, and snapshot-schema-v7 restore preservation. Actual package
 and update behavior requires target-specific, user-authorized evidence.
 
 ## Key files and file families
 
 | File or family | Architectural role |
 |---|---|
-| [`AGENTS.md`](../../AGENTS.md) and [Copilot instructions](../../.github/copilot-instructions.md) | Authoritative workflow rules and compatibility entry points for required routed reading, repository safety, verification, documentation, and commits. |
+| [`AGENTS.md`](../../AGENTS.md) and [Copilot instructions](../../.github/copilot-instructions.md) | Repository workflow and its Copilot entry point. |
 | [`VISION.md`](../../VISION.md), [architecture index](../architecture.md), and [`README.md`](../../README.md) | Product direction, current technical routing/contracts, and user-facing behavior/setup respectively. |
 | [`version-history-sync.md`](version-history-sync.md) | Current deterministic snapshot, local Git, restore/import, remote-sync, and version-control credential boundary. |
 | [`docs/research/`](../research/), [`docs/decisions/`](../decisions/), and [`docs/evidence/`](../evidence/) | Current sourced requirements, the owned-renderer decision, and the trailer QA and sharing audit; none supersedes current code. |
 | [`Lorekeeper.sln`](../../Lorekeeper.sln), [`global.json`](../../global.json), and [`.editorconfig`](../../.editorconfig) | Solution boundary, pinned .NET SDK, and source formatting/naming authority. |
-| [`Lorekeeper.Tests/Lorekeeper.Tests.csproj`](../../Lorekeeper.Tests/Lorekeeper.Tests.csproj) and [`Usings.cs`](../../Lorekeeper.Tests/Usings.cs) | Authorized application test-project boundary: the data-safety core for migration, import/export/archive/history preservation and fail-closed behavior, and recovery. |
+| [`Lorekeeper.Tests/Lorekeeper.Tests.csproj`](../../Lorekeeper.Tests/Lorekeeper.Tests.csproj) and [`Usings.cs`](../../Lorekeeper.Tests/Usings.cs) | Application regression tests, primarily data preservation and recovery. |
 | [`Lorekeeper.Tests/OpenAiAccountOwnershipMigrationTests.cs`](../../Lorekeeper.Tests/OpenAiAccountOwnershipMigrationTests.cs) | Account/token migration rollback and obsolete discovery-column removal without external OAuth/provider simulation. |
 | [`eng/ReleaseDependencyAudit.ps1`](../../eng/ReleaseDependencyAudit.ps1) | Shared fail-closed shipped Electron dependency policy and its narrowly bounded dormant-splash advisory exception. |
 | [`scripts/release.ps1`](../../scripts/release.ps1), [`eng/ReleaseWorkflow.ps1`](../../eng/ReleaseWorkflow.ps1), and [`.vscode/tasks.json`](../../.vscode/tasks.json) | Stable release preparation/preview driver, shared build-and-test preflight/version/tag checks, and explicit editor entry points. |
@@ -475,8 +392,7 @@ and update behavior requires target-specific, user-authorized evidence.
 - [Providers and background work](providers-background.md) — integration checks
   that cannot be inferred from builds.
 - [Persistence, migrations, and import](persistence-migrations-import.md) —
-  data-safety boundaries and portable transformations; this chapter owns the
-  complete permitted-test policy.
+  data-safety boundaries and portable transformations.
 - [Manuscript authoring](manuscript-authoring.md) — semantic-editor source and
   current manuscript contract.
 - [Press production](press-production.md) — native conformance evidence and
@@ -486,23 +402,9 @@ and update behavior requires target-specific, user-authorized evidence.
 
 ## Relevant verification
 
-For a documentation-only refactor, verify local links and paths, configuration
-keys against `appsettings*.json` and bound option names, launch profiles against
-`launchSettings.json`, and commands against the repository scripts/projects. Search
-for stale source names and conflicting current-state claims, inspect the complete
-diff, and run `git diff --check`.
-
-For contributor-workflow changes, parse affected PowerShell scripts, inspect any
-affected workflow YAML and permissions, compare automated steps to the release
-preflight, and confirm every documented command and link.
-
-For source work, apply the completion rule — build and remaining tests — with
-the owning chapter's focused checks. Add the semantic-editor, migration/import,
-Press, Electron, packaging, or target-native release checks only when their
-boundaries are affected; manual and UI validation runs only with the user's
-explicit authorization. In the completion report, state exact commands and
-results, manual or integration checks performed, checks intentionally not run,
-final commit, and working-tree status.
+Report the checks run, results and unverified boundaries. For changes to this
+workflow, compare the documented commands with the actual project files,
+release preflight and workflow permissions.
 
 For the M0.3 local performance baseline, build the unsigned Windows Release
 package only after confirming `publish/win-x64-stage`, `publish/win-x64-electron`,
@@ -512,9 +414,8 @@ desktop update behavior. The trace path is valid only below
 `.artifacts/performance/` and records timestamp, metric, duration, and sequence
 only—never manuscript text, credentials, or network traffic. Capture package
 inputs, host configuration, process-tree working/private memory every 250 ms,
-raw trace, five warm-ups plus 30 samples per metric, and nearest-rank p95. This
-is an explicitly authorized local UI session, not an automated browser/UI suite;
-terminate the app and retain only the summarized committed evidence.
+raw trace, five warm-ups plus 30 samples per metric, and nearest-rank p95. Obtain
+explicit authorization for each such local UI session. Terminate the app and retain only the summarized committed evidence.
 
 The dependency inventory began with M0.4 and now records the retained v1 license
 and notice decisions. Confirm generated Windows directories are disposable before

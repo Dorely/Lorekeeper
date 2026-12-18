@@ -194,11 +194,10 @@ See [persistence](persistence-migrations-import.md), [assistant context](assista
 
 ## Relevant verification
 
-Build the solution and run the permitted data-safety tests on the final state.
-Migration and atomic content/receipt preservation belong in that suite. Use real
-MCP clients and authorized disposable application content for protocol, client
-setup, skill discovery, role and provider acceptance; do not create a separate
-general MCP test harness. Record exact clients, host modes, providers, artifacts,
+Follow the [verification policy](validation-documentation.md). Protect atomic
+content and receipt preservation, authorization and revocation at the service
+boundary. For authorized acceptance, use real MCP clients and disposable
+content for setup, skill discovery, role and provider checks. Record exact clients, host modes, providers, artifacts,
 round-trip captures, permission/revocation results and any unperformed checks.
 Terminate every validation host, shell and helper started for acceptance, and
 remove acceptance-only client configuration without changing unrelated entries.

@@ -459,8 +459,7 @@ M5A tables and notes are current across TXT, Markdown, HTML/Read, EPUB, and
 Press. Plain text uses explicit cell separators and numbered note bodies;
 Markdown keeps table and note syntax; HTML uses table, `doc-noteref`, footnote,
 and endnote semantics. Numbering restarts for every top-level chapter or
-publication section, and empty note sections are omitted. Archive record schema
-4 and history snapshot schema 11 preserve the recursive manuscript and citation
+publication section, and empty note sections are omitted. The [archive and history contracts](../../Lorekeeper/ProjectArchive/ProjectArchiveContracts.cs) preserve the recursive manuscript and citation
 metadata; explicit predecessor readers validate and adapt older payloads.
 
 `ICitationFormatter` is managed C# with identity `lorekeeper-citations-v1` and
@@ -611,21 +610,12 @@ unchanged. Artifact image previews also expose the shared image-print action.
 
 ## Relevant verification
 
-Normal source changes require a successful solution build and the permitted
-data-safety tests. HTTP startup and interactive publishing require explicit
-authorization:
-
-```powershell
-dotnet build Lorekeeper.sln
-dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj
-```
-
-Terminate any authorized host after confirming startup. When publication model or export
+Apply the [verification policy](validation-documentation.md). When publication model or export
 contracts change, inspect the target-aware service callers, effective
 configuration resolver, source-fingerprint inputs, publication-section order
 codec, artifact freshness rules, and immutable view/download endpoints. Search
 for every old release/default/profile/section field and confirm the obsolete
-runtime path is removed rather than retained as a compatibility branch.
+runtime path is removed at cutover.
 
 When preparation or package behavior changes, use the relevant Press and
 persistence verification in [`press-production.md`](./press-production.md) and

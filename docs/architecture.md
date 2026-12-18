@@ -9,12 +9,9 @@ publication production through the owned Lorekeeper Press renderer. Normal use
 is through an Electron.NET shell backed by a local ASP.NET Core host; an explicit
 browser profile exists for development and validation.
 
-This file is the required architecture entry point. It records only the global
-contracts needed to route work safely. Detailed current architecture and key
-source ownership live in the chapters under [`architecture/`](architecture/).
-After inspecting the repository, read every chapter whose route matches the
-task before planning or changing that area. If the discovered impact expands,
-read the additional chapter before continuing.
+Use this map to find owners under [architecture/](architecture/). Consult
+the relevant sections for the task and its downstream effects. Check callers
+and stored forms in source as the scope becomes clear.
 
 Product direction lives in [`../VISION.md`](../VISION.md). User-facing
 capabilities and setup live in [`../README.md`](../README.md). Research and
@@ -24,12 +21,10 @@ implemented.
 
 ## Global invariants
 
-- Resilience over fail-closed: the app resolves conflicts, version and shape
-  differences, and recoverable errors automatically, preserves anything it
-  cannot interpret, and shows the user a failure only when their decision is
-  genuinely required. Security boundaries stay strict. Fail-closed behavior
-  described in routed chapters is legacy and is reworked when touched (see
-  `AGENTS.md`).
+- Reconcile recoverable errors automatically when safe. Preserve conflicting
+  versions and unknown content. Pause unsafe operations, keep unrelated work
+  available and report failures truthfully. Authorization, containment and
+  explicit publication consent remain strict.
 - Razor components own interaction and presentation state. Domain behavior,
   persistence, provider access, indexing, assistant mutations, media workflows,
   publishing, and background work belong to injected owning services.
@@ -69,16 +64,16 @@ implemented.
   operating-system dialogs are not product UI except for browser-mediated local
   file selection at explicit import/upload boundaries and the explicit final
   printer handoff from the application-owned print preview.
-- Superseded runtime paths and current-state documentation are removed in the
-  same change. Applied EF migrations remain immutable evidence rather than
-  active compatibility paths.
+- Keep one authoritative writer per change. A staged replacement needs an
+  explicit transition boundary, rollback and removal condition. Retire the
+  superseded runtime at cutover. Preserve historical readers for supported
+  inputs and leave applied EF migrations immutable.
 
 ## Routing table
 
-Read all matching chapters, not merely the first match. Paths are navigation
-hints; concepts and downstream consumers determine the final impact area.
+Use the task and its consumers to select the relevant sections.
 
-| Task area or path signal | Required chapter | Common companion chapters |
+| Task area or path signal | Owner | Common companion chapters |
 |---|---|---|
 | Local MCP, external agents, grants, client/skill setup, workspaces, binary transfer and external-project baselines, `ExternalAccess/` | [`external-access.md`](architecture/external-access.md) | Runtime, persistence, assistants, version history and every exposed domain |
 | Host startup, DI, middleware, shared layout, dialogs, theme, Electron/browser behavior, `Program.cs`, `Startup/`, shared `Components/` | [`runtime-host.md`](architecture/runtime-host.md) | Providers for client wiring; persistence for startup database work; validation for packaging |
@@ -93,35 +88,11 @@ hints; concepts and downstream consumers determine the final impact area.
 | Deterministic snapshots, local Git history, checkpoints, compare/restore, remote sync, clone import, GitHub version-control connections, `VersionHistory/`, History and Version control surfaces | [`version-history-sync.md`](architecture/version-history-sync.md) | Persistence for SQLite/identity; narrative, manuscript, composition, publishing, assistants, providers, and runtime for captured or excluded state |
 | Build, tests, startup smoke checks, native validation, documentation hierarchy, release scripts, research, decisions, evidence | [`validation-documentation.md`](architecture/validation-documentation.md) | Every changed implementation chapter |
 
-Representative cross-layer routes are intentional: a manuscript persistence
-change requires manuscript plus persistence; an assistant manuscript tool
-requires assistants plus manuscript; cover work commonly requires composition,
-publishing, and Press; provider registration requires providers plus runtime;
-release tooling requires runtime plus validation.
+## Maintaining the map
 
-## Chapter and file ownership
+Each contract and key file family has one owning chapter. Link to that owner
+from other chapters. Update this map when global invariants or routing change.
 
-Each routed chapter has the same structure: when to read, scope and ownership,
-current architecture and invariants, key files and file families, related
-chapters, and relevant verification. A key file or cohesive file family has one
-primary chapter. Consumer chapters link to that owner instead of restating its
-contract. The tables are architectural navigation, not an exhaustive inventory;
-use `rg --files`, `rg`, Roslynk, and direct source reads to discover every file,
-caller, registration, stored form, and obsolete path affected by a task.
-
-Keep this index compact. Update it only when global invariants, chapter
-boundaries, or routing rules change. Update an owning chapter when its contract,
-data flow, primary entry points, or key file family materially changes. If a
-chapter approaches 4,000 words, split it by responsibility rather than allowing
-mandatory task context to become another monolith.
-
-## Validation entry point
-
-Verification is selected from the routed chapters and
-[`validation-documentation.md`](architecture/validation-documentation.md).
-Normal source changes require a successful solution build and the permitted
-data-safety tests. Every startup smoke check and manual/UI validation requires
-explicit user authorization; terminate all validation hosts afterward. Specialized
-database, import/export, semantic-editor, Press, Electron, packaging, release,
-provider, or platform claims require their documented evidence. Do not infer an
-integration or target-platform result from compilation alone.
+Follow [AGENTS.md](../AGENTS.md) for workflow and the
+[verification policy](architecture/validation-documentation.md) for test
+selection, authorization, commands and release evidence.

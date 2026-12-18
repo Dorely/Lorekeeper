@@ -509,25 +509,8 @@ claim. The original downloadable PDF retains its text, vectors, and evidence.
 
 ## Relevant verification
 
-For native Press changes, run all locked formatting, lint, and conformance
-checks:
-
-```powershell
-cd Lorekeeper.Press
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
-```
-
-For application integration changes, also run:
-
-```powershell
-dotnet build Lorekeeper.sln
-dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj
-```
-
-An HTTP startup check requires explicit authorization; terminate that host after
-confirmation. Inspect protocol fixtures,
+Apply the [verification policy](validation-documentation.md) for native Press
+and affected application integration. Inspect protocol fixtures,
 negative cases, raw-PDF black-box cases, registry version/hash, packaged
 runtime manifest, artifact length/hash checks, and atomic promotion behavior.
 Search for stale renderer/profile/product names and obsolete machine-tool

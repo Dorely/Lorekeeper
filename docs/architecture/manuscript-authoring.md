@@ -2,7 +2,7 @@
 
 ## When to read
 
-Read this chapter completely before changing the manuscript schema, chapter
+Consult this chapter before changing the manuscript schema, chapter
 body persistence, semantic operations, editor bridge or toolbar, Core/release
 content targets, Book Text Styles, review annotations, process-lifetime Undo/Redo,
 Git-backed Review Edits, authoring migrations, or any projection that
@@ -134,7 +134,7 @@ and object editing remain under [composition-media.md](composition-media.md).
 There is no chapter-level visual classification. A chapter can freely mix
 semantic prose, Figures, and Designed Pages. Legacy Picture Page/layout records
 are interpreted only by guarded migration/import DTOs. New code must reason from
-the v5 block sequence.
+the current block sequence.
 
 ### Core and release authoring targets
 
@@ -614,8 +614,9 @@ aggregates, style definitions, release snapshots, and current publication
 content, including linked image-upscale provenance. Older manuscript inputs are
 accepted only through isolated versioned transformers. Search, context, TXT,
 Markdown, EPUB, Read preview, and
-Press all consume the semantic document or its explicit projection. Archive
-record schema 4, history snapshot schema 11, `agent-manuscript-v4`, EPUB exporter
+Press all consume the semantic document or its explicit projection. See the
+[archive and history contracts](../../Lorekeeper/ProjectArchive/ProjectArchiveContracts.cs)
+for schema versions. `agent-manuscript-v4`, EPUB exporter
 v6, and Press protocol v15 are the current boundaries. Archive/history readers
 adapt predecessor data only at explicit versioned boundaries. Current renderer
 manifests and writers require protocol 15; historical render requests are handled
@@ -768,15 +769,10 @@ and Word desktop compatibility remain manual acceptance work.
   release behavior, outdated-state fallback, action coalescing, stale-stream
   reconciliation, Git pending/historical review, dependency retention, and
   export exclusion.
-- Automated application tests are limited to migration, versioned import/export,
-  archive/history preservation and fail-closed behavior, and recovery. Ordinary
-  DOCX formatting, citation output, authoring operations, Undo, UI, assistants,
-  and providers use static inspection and explicitly authorized manual acceptance;
-  they are not additional automated-test scopes.
-- Run `dotnet build Lorekeeper.sln`, relevant approved migration/import tests,
-  and an HTTP startup smoke check only when explicitly authorized. Documentation-only edits
-  require link/path validation and the broader verification selected by the
-  coordinating task.
+- Follow the [verification policy](validation-documentation.md). Protect
+  rich content, anchors and recovery across representation changes. Keep
+  evolving editor interactions and formatting preferences out of the suite.
+
 Voice sample/profile editors and the World Brief editor share NarrativeTextEditor.
 Each retains the exact revision or prior profile content that accompanied its
 local draft. External refresh never advances that token while dirty. Save failures

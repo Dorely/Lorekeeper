@@ -633,25 +633,9 @@ z-order, semantic IDs, reading order, captions, and accessibility.
 
 ## Relevant verification
 
-For normal source changes, run `dotnet build Lorekeeper.sln`. The build must
-compile the application and package the same owned Press runtime used by the
-app. For composition/media changes, also inspect the relevant source paths and
-run the project-appropriate native Press checks when output contracts change:
-
-```powershell
-dotnet build Lorekeeper.sln
-cd Lorekeeper.Press
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
-```
-
-An HTTP startup check, Electron/browser session, screenshot, and every manual
-UI check require explicit authorization. Terminate every host or helper started
-for an authorized check and use disposable synthetic data.
-Image generation, provider calls, and platform-specific behavior are not
-validated by compilation alone. Report those integrations as unexercised
-unless the relevant provider and target platform were actually used.
+Apply the [verification policy](validation-documentation.md), including the
+native Press checks for output changes. Image generation, provider calls and
+platform behavior need their own authorized evidence.
 
 When image, Figure, composition, font, or history ownership changes, inspect
 the complete diff and search for every old field/name and every deletion path.

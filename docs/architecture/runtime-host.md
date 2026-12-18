@@ -2,7 +2,7 @@
 
 ## When to read
 
-Read this chapter completely when a task changes application startup, dependency
+Consult this chapter when a task changes application startup, dependency
 registration, middleware or endpoints, hosting configuration, Electron behavior,
 desktop updates, shared application chrome, dialogs, themes, launch profiles, or
 runtime packaging. Also read it when another chapter routes here because a feature
@@ -410,8 +410,7 @@ contracts do not establish native window grouping or icon-display acceptance.
 
 ## Relevant verification
 
-For normal host or shared-UI source changes, build the solution and run the
-permitted data-safety tests. Only with explicit authorization, start the HTTP
+Only with explicit authorization, start the HTTP
 profile and confirm the local host reaches a safe startup state without
 startup exceptions, and terminate it. Do not reorder launch profiles to make HTTP
 the default. Electron startup is checked only when explicitly required, and that

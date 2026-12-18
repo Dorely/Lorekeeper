@@ -2,7 +2,7 @@
 
 ## When to read
 
-Read this chapter completely before changing projects, Project Guidance, Book
+Consult this chapter before changing projects, Project Guidance, Book
 Briefs, direct project references, acts, chapters as outline items, beats,
 entities, facts, graph relationships, context selection, retrieval, indexing,
 source ingest, or the narrative evidence exposed to any assistant. Also read it
@@ -442,14 +442,7 @@ and semantic conversion implementation.
 - For reference changes, verify one-hop scope, foreign-ID rejection, active-only
   mutation targets, incoming deletion handling, canonical-visual restrictions,
   and export omission warnings.
-- For ingest/import, source-evidence, archive, or history changes, add or update
-  tests only where they prove approved migration/import safety or the
-  deterministic portable archive/history closure and restoration contracts. The
-  validation chapter owns the full permitted-test boundary; ordinary search,
-  graph, context, World, and assistant behavior is verified through builds
-  and static inspection.
-- Run `dotnet build Lorekeeper.sln` and permitted data-safety tests; run the
-  documented HTTP startup smoke check only with explicit authorization
-  for normal source changes. Exercise provider calls, web access, embeddings,
-  ingest models, or browser UI only when that integration is explicitly in
-  scope, and report anything not exercised.
+- Apply the [verification policy](validation-documentation.md). Protect
+  reference isolation and portable archive restoration. Leave evolving
+  search ranking and context selection flexible. Report any unexercised
+  provider, web, embedding, ingest or UI integrations.

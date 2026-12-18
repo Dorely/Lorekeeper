@@ -2,7 +2,7 @@
 
 ## When to read
 
-Read this chapter completely before changing any user-facing assistant, shared
+Consult this chapter before changing any user-facing assistant, shared
 chat UI/runtime, prompt composition, model selection, tool schema or payload,
 tool streaming, transcript persistence, context compaction, Review Edits,
 Contest Mode, or Editor revision workers. Also read it when changing an owning
@@ -828,14 +828,7 @@ assistant evidence link never silently creates a manuscript citation.
   modes, semantic grouping, stale-token rejection, exact target ownership,
   durable candidate drafts, project-wide Editor locking, terminal state,
   resolution/discard behavior, and cancellation cleanup.
-- Automated tests are limited to the data-safety core and Press conformance
-  matrix defined by the validation chapter. Do not add assistant, UI, editor,
-  or ordinary service suites outside those scopes. Use compilation, static
-  inspection, and explicitly authorized manual integration checks for other
-  assistant behavior; no test may substitute a simulated provider or browser
-  for integration evidence.
-- Run `dotnet build Lorekeeper.sln` and permitted data-safety tests for normal
-  source changes; the HTTP startup smoke check requires explicit authorization.
-  Provider calls, model-specific tool behavior, browser UI,
-  image generation, and publishing flows require explicit integration exercise
-  before claiming they work.
+- Apply the [verification policy](validation-documentation.md). Focus on
+  durable ownership, revision and recovery guarantees. Prompt wording and
+  tool ordering evolve. Report provider, browser, image and publishing
+  integrations only for the exact authorized exercises performed.
