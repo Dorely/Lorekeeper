@@ -13,6 +13,9 @@ Use this map to find owners under [architecture/](architecture/). Consult
 the relevant sections for the task and its downstream effects. Check callers
 and stored forms in source as the scope becomes clear.
 
+The [six-phase roadmap](roadmap.md) describes planned changes. This map
+tracks the shipping implementation as each phase lands.
+
 Product direction lives in [`../VISION.md`](../VISION.md). User-facing
 capabilities and setup live in [`../README.md`](../README.md). Research and
 decisions explain the evidence behind current requirements; the routed chapters

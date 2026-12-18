@@ -34,7 +34,8 @@ external tools.
 
 ### 2. A professional semantic manuscript
 
-- Store the meaning and structure of the book, not only presentation text.
+- Keep the manuscript compact and semantic. Preserve authored meaning,
+  structure and style choices independently of the editing software.
 - Support long-form organization, rich editing, Book Text Styles, references,
   assets, and stable anchors for review.
 - Preserve one canonical source while allowing paperback, ebook, illustrated,
@@ -65,6 +66,11 @@ external tools.
   package, or publication claim; reserve those concepts for releases.
 - Generate deterministic pagination, real previews, full-wrap covers, EPUB, and
   vendor-specific print artifacts from the semantic manuscript.
+- Use the same typeset pages for styled editing, preview and PDF export
+  when the edition, content, fonts and assets match. Authors should be able
+  to trust line breaks, page turns and the placement of text and artwork.
+- Make Press independently usable by anyone supplying a formatted document.
+  Keep book conventions, edition choices and vendor policy in Lorekeeper.
 - Provide Generic profiles for unknown or custom destinations and built-in,
   versioned Specific profiles for named vendors and products.
 - Preflight fonts, images, color, geometry, metadata, accessibility, and format
@@ -97,15 +103,11 @@ external tools.
 
 ## Delivery shape
 
-Lorekeeper will grow through deliberate publication milestones:
-
-1. the current paperback, hardcover, EPUB, PDF ebook, Core Book, illustration,
-   cover, edition-specific Editor, and versioned physical-product foundation;
-2. artifact-complete release inspection, diagnostics, downloads, and broader
-   vendor/profile coverage;
-3. DOCX manuscript import/export;
-4. additional Generic and Specific publication products;
-5. advanced design, language, accessibility, and reference-book support.
+The [six-phase modernization plan](docs/roadmap.md) protects existing author
+workflows while simplifying the manuscript, separating Press and bringing
+editing and production onto the same typeset pages. The studio should remain
+extensible to additional publication products, languages, accessibility needs
+and advanced reference-book design.
 
 ## Success criteria
 
