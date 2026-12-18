@@ -1,6 +1,7 @@
 # Manuscript XHTML and CSS profile
 
-**Phase 1 proposal, revision 1.** No reader, writer or migration for this profile has shipped.
+**Phase 1 proposal, revision 1.** A [test-only experiment](#isolated-conversion-experiment)
+exercises the proposed representation. No reader, writer or migration for this profile has shipped.
 [Manuscript v7](schemas/manuscript-v7.schema.json) remains authoritative.
 This is a storage and editing design for Lorekeeper. A generic Press job is a
 separate contract in [Phase 2](roadmap.md#2-independent-press).
@@ -69,7 +70,7 @@ relative to a checkpoint taken yesterday.
   container path. Validate uniqueness throughout the document including
   nested content. List group identifiers live in a separate namespace and
   may recur. Never treat an ID as permission or as a revision check.
-- For new identities try 11 ASCII characters, a letter followed by ten
+- For new identities use 11 ASCII characters, a letter followed by ten
   independent characters from letters, digits, hyphen and underscore.
   Generate randomly, check for collisions against active and reserved keys
   and retry before issuing. Never deliberately recycle deleted keys. Keep
@@ -413,6 +414,56 @@ layout and sync metadata out of the fragment.
 | Unknown input, malformed XML, unsafe links and excessive nesting | No execution or unintended access. Preserve original and diagnose the affected operation |
 | Representative short and long works | Compare raw and compressed size, memory, save cost and edit latency against v7. Include ID allocation cost and recovery payloads |
 
-This is a source-level coverage review. Only conversion and downstream
-evidence can establish lossless support. No application writer changes in
-this design step.
+## Isolated conversion experiment
+
+Run the [round-trip cases](../Lorekeeper.Tests/ManuscriptProfile/ProfileRoundTripTests.cs)
+with `dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj --filter "FullyQualifiedName~ProfileRoundTripTests"`.
+All code lives in the test assembly. The experiment has no application
+registration, database writes, asset reads or changes to project files.
+
+1. Serialize a synthetic document using the production v7 codec and read it
+   back with owner and revision checks. Validate style references.
+2. The [writer](../Lorekeeper.Tests/ManuscriptProfile/ProfileWriter.cs) emits
+   XHTML and [separate CSS](../Lorekeeper.Tests/ManuscriptProfile/ProfileCss.cs)
+   for shared styles and local exceptions. The package holds only these
+   strings, document identity and revision, and style headers. It contains
+   no fallback v7 JSON, style definitions or copy of the input tree.
+3. Serialize the package to bytes, reconstruct it and pass only that copy to
+   the [reader](../Lorekeeper.Tests/ManuscriptProfile/ProfileReader.cs).
+   Re-encode to reject unsupported content that would otherwise disappear.
+4. Compare the resulting production v7 serialization exactly with the
+   original and compare the style records by value. This checks authored
+   data, including order, IDs, references, overrides, empty runs and Unicode.
+   It does not require preserving whitespace in the original JSON file.
+
+The passing cases cover all eight block kinds, eleven marks, bound publication
+fields, both note kinds, nested citations, table spans, image settings, shared
+styles, direct exceptions and repeated page references. Additional cases
+exercise identical paragraphs, a frame boundary with adjacent atoms, internal
+links, insertion, moving, splitting and joining. A representative paragraph
+from each of v1–v6 first goes through the real upgrade reader. The exact
+comparison starts at the upgraded v7 document.
+
+In the 1,000-block sample, 120 ASCII characters per paragraph with emphasis
+every fifth paragraph, v7 JSON used 541,311 bytes and XHTML used 145,856
+bytes. Both sides used the same 11-character keys. No CSS was needed.
+These are uncompressed UTF-8 sizes excluding the prototype package envelope.
+They establish the size of this prose example only.
+
+### What the experiment leaves open
+
+- Its reader accepts only the writer's own XML and CSS dialect. Do not use
+  it as an importer for untrusted files. It has no general CSS tokenizer,
+  arbitrary XHTML support, stylesheet cascade or resource resolver.
+- To check exact recovery it preserves mark order and uses a neutral `span`
+  where adjacent or empty text runs would merge. It uses the XML library's
+  output conventions. Final canonical formatting and run normalization
+  still need a versioned decision before computing production fingerprints.
+- The allocator checks the caller's reservation set. Durable reservations,
+  cross-project remapping and independent history branches remain untested.
+  Existing v7 identities survive conversion, including those produced by
+  the current editing services.
+- The fixtures exercise the manuscript and named style contracts. Real
+  archives, annotations, linked assets, pending edits, database recovery,
+  document exports and rendered page fidelity require separate rehearsals.
+  Keep the existing writer authoritative until those gates are met.

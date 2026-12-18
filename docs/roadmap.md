@@ -1,8 +1,9 @@
 # Lorekeeper modernization
 
-**Status** — Phase 1 design is in progress. Review the proposed
-[XHTML and CSS profile](manuscript-profile.md) and its identity tradeoffs
-before implementation. See the [architecture map](architecture.md)
+**Status** — Phase 1 is in progress. The [isolated conversion experiment](manuscript-profile.md#isolated-conversion-experiment)
+demonstrates exact v7 recovery for synthetic manuscripts. The short ID
+decision applies to new content. Broader migration rehearsals, performance
+measurements and downstream checks remain open. See the [architecture map](architecture.md)
 for what ships today and [VISION](../VISION.md) for product goals.
 
 The order matters. Prove the book can be represented, typeset and edited before
