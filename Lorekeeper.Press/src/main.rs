@@ -47,6 +47,9 @@ fn main() {
         [command, root_flag, root] if command == "render" && root_flag == "--job-root" => {
             renderer::run(&PathBuf::from(root))
         }
+        [command, root_flag, root] if command == "resolve" && root_flag == "--job-root" => {
+            renderer::resolve_book(&PathBuf::from(root))
+        }
         [command, root_flag, root] if command == "layout" && root_flag == "--job-root" => {
             renderer::trace(&PathBuf::from(root))
         }
@@ -54,7 +57,7 @@ fn main() {
             "rejected",
             Diagnostic::error(
                 "PRESS_PROTOCOL_INVALID",
-                "Use 'describe --json', 'layout --job-root <bounded-job-directory>', or 'render --job-root <bounded-job-directory>'.",
+                "Use 'describe --json', 'layout --job-root <bounded-job-directory>', 'resolve --job-root <bounded-job-directory>', or 'render --job-root <bounded-job-directory>'.",
             ),
         ))),
     };

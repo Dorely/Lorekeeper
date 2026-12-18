@@ -34,6 +34,7 @@ pub struct FootnoteUnit {
 /// Owns flow-page creation so every page receives its reserved note region.
 #[derive(Default)]
 pub struct FlowPages {
+    pub cancelled: Option<Box<dyn Fn() -> bool>>,
     pub pages: Vec<LayoutPage>,
     pub next_flow_id: usize,
     pub plan: Arc<FootnotePlan>,
@@ -168,6 +169,16 @@ pub fn wrap_layout_runs_with_breaks(
     size: f32,
     available_width: f32,
 ) -> Vec<(String, Vec<LayoutRun>, bool)> {
+    wrap_interruptible(text, source_runs, size, available_width, &|| false)
+}
+
+fn wrap_interruptible(
+    text: &str,
+    source_runs: &[LayoutRun],
+    size: f32,
+    available_width: f32,
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<(String, Vec<LayoutRun>, bool)> {
     let mut lines = Vec::new();
     let paragraph_count = text.split('\n').count();
     let mut paragraph_offset = 0usize;
@@ -186,10 +197,16 @@ pub fn wrap_layout_runs_with_breaks(
         // Designed Pages. Find the widest Unicode-safe wrapping whose shaped
         // runs actually fit the authored frame instead.
         while minimum <= maximum_candidate {
+            if cancelled() {
+                return vec![];
+            }
             let candidate_limit = minimum + (maximum_candidate - minimum) / 2;
             let candidate = wrap(paragraph, candidate_limit);
             let mut candidate_offset = paragraph_offset;
-            let fits = candidate.iter().all(|line| {
+            let fits = candidate.iter().enumerate().all(|(i, line)| {
+                if i.is_multiple_of(128) && cancelled() {
+                    return false;
+                }
                 let runs = runs_for_line(text, source_runs, line, &mut candidate_offset);
                 measured_run_width(&runs, size) <= available_width + 0.01
             });
@@ -301,6 +318,13 @@ pub fn append_styled_runs_with_gap(
     } else {
         0.0
     };
+    let cancelled = || text.len() > 4096 && pages.cancelled.as_ref().is_some_and(|f| f());
+    let wrap_layout_runs = |text: &str, runs: &[LayoutRun], size, width| {
+        wrap_interruptible(text, runs, size, width, &cancelled)
+            .into_iter()
+            .map(|(t, r, _)| (t, r))
+            .collect::<Vec<_>>()
+    };
     let mut wrapped = wrap_layout_runs(
         text,
         source_runs,
@@ -355,6 +379,7 @@ pub fn append_styled_runs_with_gap(
         float_line_count = capacity;
     }
     let (lines, wrapped_runs): (Vec<_>, Vec<_>) = wrapped.into_iter().unzip();
+    let mut source = SourceCursor::new(text);
     let mut offset = 0;
     let mut first_page = None;
     if style.page_break_before
@@ -471,6 +496,7 @@ pub fn append_styled_runs_with_gap(
             };
             let baseline_offset_points =
                 line_baseline_offset_points(style.size, style.face, &line_runs);
+            let span = source.next_line(line);
             page.lines.push(LayoutLine {
                 text: line.clone(),
                 runs: line_runs,
@@ -492,8 +518,8 @@ pub fn append_styled_runs_with_gap(
                 reading_order: None,
                 semantic_id: None,
                 semantic_parent_id: None,
-                source_start_utf16: None,
-                source_end_utf16: None,
+                source_start_utf16: span.map(|s| s.0),
+                source_end_utf16: span.map(|s| s.1),
                 link_page: None,
             });
         }
@@ -579,28 +605,30 @@ pub fn active_float_region(
         .unwrap_or(FloatFlow::Clear)
 }
 
+// Wrapping can trim boundary space and append a discretionary hyphen.
+// Match only the next prefix so repeated words cannot move a mark.
+fn source_span(tail: &str, line: &str) -> Option<(usize, usize)> {
+    let trimmed = if tail.starts_with(line) {
+        tail
+    } else {
+        tail.trim_start()
+    };
+    let skip = tail.len() - trimmed.len();
+    let source = if trimmed.starts_with(line) {
+        line
+    } else {
+        line.strip_suffix('-')?
+    };
+    trimmed
+        .starts_with(source)
+        .then_some((skip, skip + source.len()))
+}
+
 pub fn consumed_text_offset(full_text: &str, search_offset: usize, line: &str) -> usize {
-    let searchable = line.strip_suffix('-').unwrap_or(line);
     full_text
         .get(search_offset..)
-        .and_then(|remaining| {
-            remaining.find(searchable).map(|relative| {
-                let end = search_offset + relative + searchable.len();
-                // A line-final hyphen is either inserted by hyphenation or a
-                // hyphen the source already carries; the latter belongs to the
-                // consumed line, or the remainder would repeat it.
-                if searchable.len() < line.len()
-                    && full_text
-                        .get(end..)
-                        .is_some_and(|tail| tail.starts_with('-'))
-                {
-                    end + 1
-                } else {
-                    end
-                }
-            })
-        })
-        .unwrap_or(search_offset)
+        .and_then(|tail| source_span(tail, line))
+        .map_or(search_offset, |(_, end)| search_offset + end)
 }
 
 pub fn slice_layout_runs(source_runs: &[LayoutRun], offset: usize) -> Vec<LayoutRun> {
@@ -762,13 +790,15 @@ pub fn runs_for_line(
     line: &str,
     search_offset: &mut usize,
 ) -> Vec<LayoutRun> {
-    let searchable = line.strip_suffix('-').unwrap_or(line);
-    let relative = full_text
+    let Some((start, end)) = full_text
         .get(*search_offset..)
-        .and_then(|remaining| remaining.find(searchable))
-        .unwrap_or(0);
-    let line_start = *search_offset + relative;
-    let line_end = line_start + searchable.len();
+        .and_then(|tail| source_span(tail, line))
+    else {
+        return single_run(line, FontFace::SerifRegular);
+    };
+    let inserted_hyphen = end - start < line.len();
+    let line_start = *search_offset + start;
+    let line_end = *search_offset + end;
     *search_offset = line_end;
     let mut output = Vec::new();
     let mut run_start = 0;
@@ -780,7 +810,7 @@ pub fn runs_for_line(
             && let Some(fragment) = run.text.get(start - run_start..end - run_start)
         {
             let mut fragment = fragment.to_owned();
-            if line.ends_with('-') && end == line_end {
+            if inserted_hyphen && end == line_end {
                 fragment.push('-');
             }
             output.push(LayoutRun {
@@ -887,4 +917,44 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+/// Consume in source order. Never search forward for a later equal phrase.
+/// Synthetic hyphens occupy no source units. Literal hyphens belong to the line.
+pub struct SourceCursor<'a> {
+    tail: &'a str,
+    offset: usize,
+}
+impl<'a> SourceCursor<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            tail: text,
+            offset: 0,
+        }
+    }
+    pub fn next_line(&mut self, line: &str) -> Option<(usize, usize)> {
+        let (from, to) = source_span(self.tail, line)?;
+        self.offset += self.tail[..from].encode_utf16().count();
+        let start = self.offset;
+        self.offset += self.tail[from..to].encode_utf16().count();
+        self.tail = &self.tail[to..];
+        let end = self.offset;
+        if let Some(rest) = self.tail.strip_prefix('\n') {
+            self.offset += 1;
+            self.tail = rest;
+        }
+        Some((start, end))
+    }
+}
+
+#[test]
+fn cluster_offsets_consume_only_adjacent_source_text() {
+    let mut c = SourceCursor::new("a- a- \u{1f4d6} office\n\nagain");
+    assert_eq!(c.next_line("again"), None);
+    assert_eq!(c.next_line("a-"), Some((0, 2)));
+    assert_eq!(c.next_line("a-"), Some((3, 5)));
+    assert_eq!(c.next_line("\u{1f4d6} of-"), Some((6, 11)));
+    assert_eq!(c.next_line("fice"), Some((11, 15)));
+    assert_eq!(c.next_line(""), Some((16, 16)));
+    assert_eq!(c.next_line("again"), Some((17, 22)));
 }

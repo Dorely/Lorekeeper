@@ -12,7 +12,7 @@ owns book conventions, product admission, cover calculations, packaging and
 the two archived paperback examples. The [Phase 2 record](../decisions/0005-independent-press.md)
 separates the technical output checks from publication claims.
 
-The Lorekeeper Press 2.2.0 adapter targets English/Latin, left-to-right paperback and
+The Lorekeeper Press 2.3.0 adapter targets English/Latin, left-to-right paperback and
 hardcover interiors, product-specific cover surfaces, and tagged Digital PDF
 books with front cover page one. Physical print jobs resolve through the
 checked-in registry `2026.10.1`; digital output uses

@@ -52,7 +52,7 @@ Write-PressResources -RuntimeRoot $runtimeRoot -Metadata $metadata -LockedChecks
 $descriptionText = & (Join-Path $runtimeRoot $executableName) describe --json
 if ($LASTEXITCODE -ne 0) { throw "The built Press renderer did not provide its capability contract." }
 $description = $descriptionText | ConvertFrom-Json
-if ($description.engineVersion -ne "1.0.0" -or $description.protocolVersion -ne 15 -or [string]::IsNullOrWhiteSpace($description.rendererVersion) -or
+if ($description.engineVersion -ne "1.1.0" -or $description.protocolVersion -ne 15 -or [string]::IsNullOrWhiteSpace($description.rendererVersion) -or
     [string]::IsNullOrWhiteSpace($description.printArtifactProfileRegistryVersion) -or
     [string]::IsNullOrWhiteSpace($description.printArtifactProfileRegistrySha256)) {
     throw "The built Press renderer returned an invalid capability contract."

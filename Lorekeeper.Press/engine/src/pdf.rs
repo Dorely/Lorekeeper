@@ -1,3 +1,4 @@
+use crate::resolved::{self, Run};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
@@ -14,8 +15,8 @@ use sha2::{Digest, Sha256};
 use crate::font::{EmbeddedFont, OutlineEdge};
 use crate::image::EmbeddedImage;
 use crate::model::{
-    Diagnostic, FontFace, LayoutImageFit, LayoutLine, LayoutPage, LayoutPaint, LayoutRun,
-    LayoutSemanticRole, LayoutShapeKind, PageKind,
+    Diagnostic, FontFace, LayoutImageFit, LayoutLine, LayoutPage, LayoutPaint, LayoutSemanticRole,
+    LayoutShapeKind, PageKind,
 };
 
 #[derive(Debug)]
@@ -106,19 +107,39 @@ pub fn render_pages<F, G>(
     images: &BTreeMap<String, EmbeddedImage>,
     options: &PdfOptions,
     cancelled: F,
+    progress: G,
+) -> Result<Vec<u8>, Diagnostic>
+where
+    F: Fn() -> bool,
+    G: FnMut(usize, usize),
+{
+    let result = resolved::resolve(pages, options.width, options.height)?;
+    render_resolved(&result, fonts, images, options, cancelled, progress)
+}
+
+/// Encode existing source glyphs. Only the subset map is PDF-specific.
+pub fn render_resolved<F, G>(
+    sheets: &[resolved::Page],
+    fonts: &BTreeMap<FontFace, EmbeddedFont>,
+    images: &BTreeMap<String, EmbeddedImage>,
+    options: &PdfOptions,
+    cancelled: F,
     mut progress: G,
 ) -> Result<Vec<u8>, Diagnostic>
 where
     F: Fn() -> bool,
     G: FnMut(usize, usize),
 {
-    if pages.is_empty() {
+    if sheets.is_empty() {
         return Err(Diagnostic::error(
             "PRESS_LAYOUT_EMPTY",
             "A PDF must contain at least one page.",
         ));
     }
-    let mut pages = pages.to_vec();
+    let mut pages = sheets
+        .iter()
+        .map(|sheet| sheet.layout.clone())
+        .collect::<Vec<_>>();
     extend_edge_art_into_print_bleed(&mut pages, options);
     // The caller's map spans every artifact in the job (interior, front cover, each cover
     // surface), and flattening adds a full raster for every item it bakes into lower art.
@@ -133,7 +154,14 @@ where
         .map(|(id, image)| (id.clone(), image.clone()))
         .collect::<BTreeMap<_, _>>();
     if options.flatten_transparency {
-        flatten_pdfx_opacity(&mut pages, fonts, &mut images, options, options.pdf_x)?;
+        flatten_pdfx_opacity(
+            &mut pages,
+            sheets,
+            fonts,
+            &mut images,
+            options,
+            options.pdf_x,
+        )?;
     }
     let painted = pages
         .iter()
@@ -922,23 +950,7 @@ where
                 } else {
                     content.set_fill_gray(if line.light_text { 1.0 } else { 0.0 });
                 }
-                let fallback;
-                let runs = if line.runs.is_empty() {
-                    fallback = vec![LayoutRun {
-                        note_reference_id: None,
-                        text: line.text.clone(),
-                        face: FontFace::SerifRegular,
-                        underline: false,
-                        strikethrough: false,
-                        baseline_shift_em: 0.0,
-                        size_scale: 1.0,
-                        language: None,
-                    }];
-                    fallback.as_slice()
-                } else {
-                    line.runs.as_slice()
-                };
-                let mut cursor_x = line.x;
+                let runs = &sheets[index].lines[line_index];
                 if line.rotation_degrees.abs() > f32::EPSILON {
                     let angle = -line.rotation_degrees.to_radians();
                     let origin_x = line.rotation_origin_x.unwrap_or(line.x);
@@ -959,40 +971,18 @@ where
                             format!("Layout references an unavailable font face {:?}.", run.face),
                         )
                     })?;
-                    let run_size = line.size * run.size_scale;
-                    let baseline = line.y + run_size * run.baseline_shift_em;
+                    let run_size = run.size;
+                    let baseline = run.baseline;
+                    let cursor_x = run.x;
                     content.begin_text();
                     content.set_font(Name(font_resource_name(run.face).as_bytes()), run_size);
-                    let mut shaped_advance = 0.0;
-                    let shaped = font.shape(&run.text, run_size);
-                    let glyph_count = shaped.len();
-                    for (glyph_index, glyph) in shaped.into_iter().enumerate() {
-                        let encoded = glyph.cid.to_be_bytes();
-                        let matrix = [
-                            1.0,
-                            0.0,
-                            0.0,
-                            1.0,
-                            cursor_x + shaped_advance + glyph.x_offset,
-                            baseline + glyph.y_offset,
-                        ];
-                        content.set_text_matrix(matrix);
+                    for glyph in &run.glyphs {
+                        let encoded = font.cid(glyph.id)?.to_be_bytes();
+                        content.set_text_matrix([1., 0., 0., 1., glyph.x, glyph.y]);
                         content.show(Str(&encoded));
-                        shaped_advance += glyph.x_advance;
-                        if glyph_index + 1 < glyph_count {
-                            shaped_advance += line.character_spacing;
-                        }
-                        if run
-                            .text
-                            .get(glyph.cluster..)
-                            .and_then(|text| text.chars().next())
-                            .is_some_and(char::is_whitespace)
-                        {
-                            shaped_advance += line.word_spacing;
-                        }
                     }
                     content.end_text();
-                    let advance = shaped_advance;
+                    let advance = run.width;
                     if run.underline {
                         content
                             .rect(
@@ -1013,7 +1003,6 @@ where
                             )
                             .fill_nonzero();
                     }
-                    cursor_x += advance;
                 }
                 if line_marked {
                     content.end_marked_content();
@@ -1040,7 +1029,7 @@ where
                 }
             }
         }
-        if let Some(label) = &page_model.page_label {
+        if let Some(label) = &sheets[index].label {
             if options.tagged {
                 content.begin_marked_content(Name(b"Artifact"));
             }
@@ -1055,14 +1044,16 @@ where
                     "Page labels require the serif font.",
                 )
             })?;
-            let encoded = font.encode(label);
+
             content.begin_text();
             content.set_font(
                 Name(font_resource_name(FontFace::SerifRegular).as_bytes()),
                 8.0,
             );
-            content.set_text_matrix([1.0, 0.0, 0.0, 1.0, page_width / 2.0, 18.0]);
-            content.show(Str(&encoded));
+            for glyph in &label.glyphs {
+                content.set_text_matrix([1., 0., 0., 1., glyph.x, glyph.y]);
+                content.show(Str(&font.cid(glyph.id)?.to_be_bytes()));
+            }
             content.end_text();
             if options.tagged {
                 content.end_marked_content();
@@ -1526,6 +1517,7 @@ fn extend_edge_art_into_print_bleed(pages: &mut [LayoutPage], options: &PdfOptio
 
 fn flatten_pdfx_opacity(
     pages: &mut [LayoutPage],
+    sheets: &[resolved::Page],
     fonts: &BTreeMap<FontFace, EmbeddedFont>,
     images: &mut BTreeMap<String, EmbeddedImage>,
     options: &PdfOptions,
@@ -1536,6 +1528,7 @@ fn flatten_pdfx_opacity(
         precompose_translucent_images_into_lower_art(page, images, page_index)?;
         flatten_translucent_artifacts_into_lower_art(
             page,
+            &sheets[page_index],
             fonts,
             images,
             page_index,
@@ -1543,7 +1536,7 @@ fn flatten_pdfx_opacity(
             options.height,
         )?;
         if reject_overlaps {
-            reject_overlapping_pdfx_transparency(page, fonts, page_index)?;
+            reject_overlapping_pdfx_transparency(page, &sheets[page_index], page_index)?;
         }
         let substrate = if page.kind == PageKind::Cover {
             options.background_rgb.unwrap_or([0.086, 0.196, 0.31])
@@ -1965,6 +1958,7 @@ fn sample_channel_bilinear(
 
 fn flatten_translucent_artifacts_into_lower_art(
     page: &mut LayoutPage,
+    sheet: &resolved::Page,
     fonts: &BTreeMap<FontFace, EmbeddedFont>,
     images: &mut BTreeMap<String, EmbeddedImage>,
     page_index: usize,
@@ -2059,7 +2053,7 @@ fn flatten_translucent_artifacts_into_lower_art(
             continue;
         };
         let mut flattened = source;
-        if !blend_line_into_image(&mut flattened, image, line, fonts)? {
+        if !blend_line_into_image(&mut flattened, image, line, &sheet.lines[line_index], fonts)? {
             continue;
         }
         flattened.id = format!("{}-page-{page_index}-line-{line_index}-flat", flattened.id);
@@ -2175,9 +2169,10 @@ fn blend_line_into_image(
     source: &mut EmbeddedImage,
     image: &crate::model::LayoutImage,
     line: &LayoutLine,
+    runs: &[Run],
     fonts: &BTreeMap<FontFace, EmbeddedFont>,
 ) -> Result<bool, Diagnostic> {
-    let edges = line_outline_edges(line, fonts)?;
+    let edges = line_outline_edges(runs, fonts)?;
     if edges.is_empty() {
         return Ok(false);
     }
@@ -2294,45 +2289,18 @@ fn blend_line_into_image(
 }
 
 fn line_outline_edges(
-    line: &LayoutLine,
+    runs: &[Run],
     fonts: &BTreeMap<FontFace, EmbeddedFont>,
 ) -> Result<Vec<OutlineEdge>, Diagnostic> {
-    let fallback;
-    let runs = if line.runs.is_empty() {
-        fallback = vec![LayoutRun {
-            note_reference_id: None,
-            text: line.text.clone(),
-            face: FontFace::SerifRegular,
-            underline: false,
-            strikethrough: false,
-            baseline_shift_em: 0.0,
-            size_scale: 1.0,
-            language: None,
-        }];
-        fallback.as_slice()
-    } else {
-        line.runs.as_slice()
-    };
-    let mut cursor_x = line.x;
     let mut edges = Vec::new();
     for run in runs {
         let font = fonts.get(&run.face).ok_or_else(|| {
             Diagnostic::error(
                 "PRESS_FONT_REFERENCE_MISSING",
-                format!("Layout references an unavailable font face {:?}.", run.face),
+                "Missing font for flattening.",
             )
         })?;
-        let run_size = line.size * run.size_scale;
-        let (run_edges, advance) = font.outline_edges(
-            &run.text,
-            run_size,
-            cursor_x,
-            line.y + run_size * run.baseline_shift_em,
-            line.character_spacing,
-            line.word_spacing,
-        )?;
-        edges.extend(run_edges);
-        cursor_x += advance;
+        edges.extend(font.outline_edges(run)?);
     }
     Ok(edges)
 }
@@ -2375,10 +2343,10 @@ fn outline_contains(edges: &[OutlineEdge], x: f32, y: f32) -> bool {
 
 fn reject_overlapping_pdfx_transparency(
     page: &LayoutPage,
-    fonts: &BTreeMap<FontFace, EmbeddedFont>,
+    sheet: &resolved::Page,
     page_index: usize,
 ) -> Result<(), Diagnostic> {
-    let paint = page_paint_bounds(page, fonts);
+    let paint = page_paint_bounds(page, sheet);
     let mut lower_bounds = Vec::<[f32; 4]>::new();
     for (paint_index, (bounds, opacity)) in paint.into_iter().enumerate() {
         if opacity_key(opacity) < 1_000
@@ -2405,10 +2373,7 @@ fn reject_overlapping_pdfx_transparency(
     Ok(())
 }
 
-fn page_paint_bounds(
-    page: &LayoutPage,
-    fonts: &BTreeMap<FontFace, EmbeddedFont>,
-) -> Vec<([f32; 4], f32)> {
+fn page_paint_bounds(page: &LayoutPage, sheet: &resolved::Page) -> Vec<([f32; 4], f32)> {
     let shape = |index: usize| {
         let item = &page.shapes[index];
         (
@@ -2437,22 +2402,7 @@ fn page_paint_bounds(
     };
     let line = |index: usize| {
         let item = &page.lines[index];
-        let shaped_width = if item.runs.is_empty() {
-            fonts[&FontFace::SerifRegular].advance_width(&item.text, item.size)
-        } else {
-            item.runs
-                .iter()
-                .map(|run| fonts[&run.face].advance_width(&run.text, item.size * run.size_scale))
-                .sum::<f32>()
-        };
-        let width = shaped_width
-            + item.word_spacing
-                * item
-                    .text
-                    .chars()
-                    .filter(|character| character.is_whitespace())
-                    .count() as f32
-            + item.character_spacing * item.text.chars().count().saturating_sub(1) as f32;
+        let width = sheet.lines[index].iter().map(|r| r.width).sum::<f32>();
         let height = item.size * 1.2;
         (
             rotated_line_bounds(item, width.max(item.size * 0.25), height),

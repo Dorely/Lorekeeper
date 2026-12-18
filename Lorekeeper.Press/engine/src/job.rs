@@ -270,7 +270,9 @@ impl Job {
         }
         let pages = self.layout(&decoded, &cancel)?;
         check_cancel(&cancel)?;
-        let fonts = font::subset_for_layout(&pages)?;
+        let first = &self.masters[&self.sections[0].master];
+        let sheets = crate::resolved::resolve(&pages, first.width, first.height)?;
+        let fonts = font::subset_for_resolved(&sheets)?;
         let used = pages
             .iter()
             .flat_map(|p| p.images.iter().map(|i| i.asset_id.clone()))
@@ -285,7 +287,6 @@ impl Job {
             |_, _| {},
         )?;
         drop(decoded);
-        let first = &self.masters[&self.sections[0].master];
         let (width, height) = (first.width, first.height);
         let options = pdf::PdfOptions {
             pdf_x: false,
@@ -310,7 +311,7 @@ impl Job {
             trim_height: height,
             interior_bleed: 0.,
         };
-        let bytes = pdf::render_pages(&pages, &fonts, &images, &options, &cancel, |_, _| {})?;
+        let bytes = pdf::render_resolved(&sheets, &fonts, &images, &options, &cancel, |_, _| {})?;
         check_cancel(&cancel)?;
         Ok(Output {
             bytes,

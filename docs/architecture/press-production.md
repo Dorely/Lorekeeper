@@ -29,7 +29,7 @@ and controls multi-artifact publication. Its checks supplement the managed
 publication and geometry services below. In this chapter, references to Press
 enforcing book or product rules mean this adapter.
 
-The adapter pins [press-engine 1.0.0](../../Lorekeeper.Press/engine/Cargo.toml).
+The adapter pins [press-engine 1.1.0](../../Lorekeeper.Press/engine/Cargo.toml).
 The engine has no print registry or application dependency. Its
 [standalone CLI and library](../../Lorekeeper.Press/engine/README.md) accept
 flow job v1. The adapter supplies richer composed pages directly in Rust.
@@ -37,6 +37,16 @@ Both share line measurement, page flow, font and image handling, PDF writing
 and inspection. The standalone CLI has no role in the app's process launch.
 See the [extraction record](../decisions/0005-independent-press.md) for
 contract limits, output changes and verification.
+
+Adapter 2.3.0 adds an experimental local command `resolve --job-root <root>`.
+It uses the render job's input, validation and whole-book composition through
+the final cover and link adjustments. It emits private manuscript data on
+stdout. Never log or publish it. The `resolved-book-v1` snapshot contains the
+input/version/font key, face hashes, page map, bleed in points and resolved
+book and cover pages. Asset references require the same validated job.
+It neither publishes files nor certifies print readiness. Output conversion,
+flattening and inspection still happen during render. The existing managed
+client continues to use its own preview and layout commands.
 
 `IPrintArtifactProfileRegistry` and `PrintArtifactProfileRegistry` own the checked-in offline
 print-artifact catalog, immutable registry version/hash, internal profile keys,

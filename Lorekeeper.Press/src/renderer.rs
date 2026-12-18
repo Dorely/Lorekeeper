@@ -1,4 +1,5 @@
 use press_engine::flow::*;
+use press_engine::pdf::render_resolved;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path};
@@ -531,8 +532,8 @@ impl LayoutTolerance {
 }
 
 pub fn run(job_root: &Path) -> RenderResult<()> {
-    let request = load_request(job_root)?;
-    bind_job_id(run_parsed(job_root, &request), &request.job_id)
+    let (request, _) = load_request(job_root)?;
+    bind_job_id(run_parsed(job_root, &request, None), &request.job_id)
 }
 
 fn report_progress(job_root: &Path, request: &RenderRequest, percent: usize, message: &str) {
@@ -587,7 +588,15 @@ fn partition_images(
     (interior, cover)
 }
 
-fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
+pub fn resolve_book(job_root: &Path) -> RenderResult<()> {
+    let (request, digest) = load_request(job_root)?;
+    bind_job_id(
+        run_parsed(job_root, &request, Some(digest)),
+        &request.job_id,
+    )
+}
+
+fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -> RenderResult<()> {
     report_progress(job_root, request, 1, "Validating input");
     let mut validation_progress = |completed: usize, total: usize| {
         report_fraction(
@@ -761,11 +770,76 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
     } else {
         None
     };
-    let mut font_pages = layout.pages.clone();
-    font_pages.extend(cover_page.iter().cloned());
-    font_pages.extend(physical_covers.iter().map(|(_, page)| page.clone()));
-    let fonts = subset_for_layout(&font_pages)
-        .map_err(|diagnostic| Box::new(RenderResponse::failed("rejected", diagnostic)))?;
+    if is_digital_pdf && !cover_only {
+        let cover = cover_page.as_ref().ok_or_else(|| {
+            Box::new(RenderResponse::failed(
+                "rejected",
+                Diagnostic::error(
+                    "PRESS_DIGITAL_COVER_REQUIRED",
+                    "Digital PDF requires a front cover.",
+                ),
+            ))
+        })?;
+        layout.pages.insert(0, cover.clone());
+        for entry in &mut layout.page_map {
+            entry.page_number += 1;
+        }
+        for page in &mut layout.pages {
+            for line in &mut page.lines {
+                if let Some(target) = &mut line.link_page {
+                    *target += 1;
+                }
+            }
+        }
+    }
+    let resolve_error = |d| Box::new(RenderResponse::failed("rejected", d));
+    let bleed = request.trim.bleed_inches * 72.;
+    let width = request.trim.width_inches * 72.;
+    let height = request.trim.height_inches * 72.;
+    let book = press_engine::resolved::resolve(&layout.pages, width + bleed, height + 2. * bleed)
+        .map_err(resolve_error)?;
+    let front = if cover_only && is_digital_pdf {
+        press_engine::resolved::resolve(cover_page.as_slice(), width, height)
+            .map_err(resolve_error)?
+    } else {
+        Vec::new()
+    };
+    let covers = physical_covers
+        .iter()
+        .map(|(surface, page)| {
+            press_engine::resolved::Page::resolve(
+                page.clone(),
+                surface.width_points,
+                surface.height_points,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(resolve_error)?;
+    if let Some(input) = proof {
+        let mut key = Sha256::new();
+        key.update(input);
+        key.update(env!("CARGO_PKG_VERSION"));
+        key.update(press_engine::VERSION);
+        let mut faces = std::collections::BTreeMap::new();
+        for page in book.iter().chain(&front).chain(&covers) {
+            for run in page.lines().iter().flatten().chain(page.label()) {
+                faces
+                    .entry(run.face)
+                    .or_insert_with(|| crate::font::with_face(run.face, hex_hash));
+            }
+        }
+        for digest in faces.values() {
+            key.update(digest);
+        }
+        ensure_not_cancelled(job_root)?;
+        let output = serde_json::json!({"schema":"resolved-book-v1","key":hex_hash(&key.finalize()),"faces":faces,
+            "pages":book,"covers":covers,"front":front,"bleed":bleed,"pageMap":layout.page_map});
+        serde_json::to_writer(std::io::stdout().lock(), &output)
+            .map_err(|e| io_failure(e.into()))?;
+        return Ok(());
+    }
+    let fonts = crate::font::subset_for_resolved(book.iter().chain(&front).chain(&covers))
+        .map_err(resolve_error)?;
 
     ensure_not_cancelled(job_root)?;
     report_progress(job_root, request, 48, "Preparing publication images");
@@ -864,15 +938,6 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
     }
     let interior_options = crate::pdf::interior(request, is_pdfx, is_pdfa);
     let (mut artifacts, interior_inspection) = if cover_only && is_digital_pdf {
-        let cover = cover_page.as_ref().ok_or_else(|| {
-            Box::new(RenderResponse::failed(
-                "rejected",
-                Diagnostic::error(
-                    "PRESS_DIGITAL_COVER_REQUIRED",
-                    "Cover preview requires a front cover.",
-                ),
-            ))
-        })?;
         let options = crate::pdf::cover(
             request,
             false,
@@ -881,8 +946,8 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             request.trim.height_inches * 72.0,
             0.0,
         );
-        let bytes = render_pages(
-            std::slice::from_ref(cover),
+        let bytes = render_resolved(
+            &front,
             &fonts,
             &interior_images,
             &options,
@@ -916,28 +981,8 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
     } else if cover_only {
         (Vec::new(), inspect::InspectionEvidence::default())
     } else if is_digital_pdf {
-        let cover = cover_page.as_ref().ok_or_else(|| {
-            Box::new(RenderResponse::failed(
-                "rejected",
-                Diagnostic::error(
-                    "PRESS_DIGITAL_COVER_REQUIRED",
-                    "Digital PDF requires a front cover.",
-                ),
-            ))
-        })?;
-        layout.pages.insert(0, cover.clone());
-        for entry in &mut layout.page_map {
-            entry.page_number += 1;
-        }
-        for page in &mut layout.pages {
-            for line in &mut page.lines {
-                if let Some(target) = &mut line.link_page {
-                    *target += 1;
-                }
-            }
-        }
-        let book_bytes = render_pages(
-            &layout.pages,
+        let book_bytes = render_resolved(
+            &book,
             &fonts,
             &interior_images,
             &interior_options,
@@ -969,8 +1014,8 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             inspection,
         )
     } else {
-        let interior_bytes = render_pages(
-            &layout.pages,
+        let interior_bytes = render_resolved(
+            &book,
             &fonts,
             &interior_images,
             &interior_options,
@@ -1087,24 +1132,24 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             }
             let (kind, filename, pages) = match surface.role.as_str() {
                 "perfect-bound-outside" => {
-                    let mut pages = vec![rendered_cover.clone()];
-                    if let Some((_, inside)) = physical_covers
+                    let mut pages = vec![covers[index].clone()];
+                    if let Some(inside) = physical_covers
                         .iter()
-                        .find(|(item, _)| item.role == "perfect-bound-inside")
+                        .position(|(item, _)| item.role == "perfect-bound-inside")
                     {
-                        pages.push(inside.clone());
+                        pages.push(covers[inside].clone());
                     }
                     ("perfect-bound-cover-pdf", "perfect-bound-cover.pdf", pages)
                 }
                 "case-wrap" => (
                     "case-cover-pdf",
                     "case-cover.pdf",
-                    vec![rendered_cover.clone()],
+                    vec![covers[index].clone()],
                 ),
                 "dust-jacket" => (
                     "dust-jacket-pdf",
                     "dust-jacket.pdf",
-                    vec![rendered_cover.clone()],
+                    vec![covers[index].clone()],
                 ),
                 _ => continue,
             };
@@ -1118,7 +1163,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest) -> RenderResult<()> {
             );
             let cover_start = 88 + index * 5 / physical_covers.len().max(1);
             let cover_end = 88 + (index + 1) * 5 / physical_covers.len().max(1);
-            let cover_bytes = render_pages(
+            let cover_bytes = render_resolved(
                 &pages,
                 &fonts,
                 &cover_images,
@@ -1508,7 +1553,7 @@ fn validate_inside_spine_no_ink(
 }
 
 pub fn trace(job_root: &Path) -> RenderResult<()> {
-    let request = load_request(job_root)?;
+    let (request, _) = load_request(job_root)?;
     bind_job_id(trace_parsed(job_root, &request), &request.job_id)
 }
 
@@ -1703,7 +1748,7 @@ fn placement_dpi(
     Some(72.0 / points_per_pixel)
 }
 
-fn load_request(job_root: &Path) -> RenderResult<RenderRequest> {
+fn load_request(job_root: &Path) -> RenderResult<(RenderRequest, String)> {
     if !job_root.is_absolute() || !job_root.is_dir() || is_link_or_reparse(job_root) {
         return Err(Box::new(RenderResponse::failed(
             "rejected",
@@ -1734,12 +1779,14 @@ fn load_request(job_root: &Path) -> RenderResult<RenderRequest> {
         ))
     })?;
     let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    serde_json::from_slice(json).map_err(|error| {
-        Box::new(RenderResponse::failed(
-            "rejected",
-            Diagnostic::error("PRESS_REQUEST_INVALID", error.to_string()),
-        ))
-    })
+    serde_json::from_slice(json)
+        .map(|request| (request, hex_hash(json)))
+        .map_err(|error| {
+            Box::new(RenderResponse::failed(
+                "rejected",
+                Diagnostic::error("PRESS_REQUEST_INVALID", error.to_string()),
+            ))
+        })
 }
 
 fn validate_request(
@@ -2411,6 +2458,7 @@ fn paginate_with_cancellation(
     for _ in 0..64 {
         check_layout_cancellation(job_root)?;
         let mut pass = paginate_once(request, job_root, tolerance, plan.clone())?;
+        check_layout_cancellation(job_root)?;
         if pass.footnotes.is_empty() {
             return Ok(pass.layout);
         }
@@ -2454,6 +2502,10 @@ fn paginate_once(
         );
     }
     let mut pages = FlowPages {
+        cancelled: job_root.map(|p| {
+            let marker = p.join("cancel.requested");
+            Box::new(move || marker.exists()) as Box<dyn Fn() -> bool>
+        }),
         plan,
         ..FlowPages::default()
     };
@@ -3011,6 +3063,7 @@ fn paginate_once(
                             )
                         } else {
                             let runs = display_block_runs(document, &block, &style, &text);
+                            check_layout_cancellation(job_root)?;
                             append_styled_runs_with_gap(
                                 &mut pages, &text, &runs, trim, &style, language, gap_before,
                             )
@@ -3538,7 +3591,7 @@ fn assign_semantic_order_since(
     semantic_parent_id: Option<&str>,
     source_text: Option<&str>,
 ) {
-    let mut source_cursor = 0usize;
+    let mut source_cursor = source_text.map(SourceCursor::new);
     for (page_index, page) in pages.iter_mut().enumerate() {
         let (line_start, image_start) = snapshot.get(page_index).copied().unwrap_or_default();
         let has_new_image = image_start < page.images.len();
@@ -3555,9 +3608,8 @@ fn assign_semantic_order_since(
                 }
             }
             if !line.artifact
-                && let Some(source) = source_text
-                && let Some((start, end)) =
-                    source_utf16_range(source, &mut source_cursor, &line.text)
+                && let Some(source) = source_cursor.as_mut()
+                && let Some((start, end)) = source.next_line(&line.text)
             {
                 line.source_start_utf16 = Some(start);
                 line.source_end_utf16 = Some(end);
@@ -3574,26 +3626,6 @@ fn assign_semantic_order_since(
             }
         }
     }
-}
-
-fn source_utf16_range(
-    source: &str,
-    cursor: &mut usize,
-    rendered_line: &str,
-) -> Option<(usize, usize)> {
-    let searchable = rendered_line.strip_suffix('-').unwrap_or(rendered_line);
-    if searchable.is_empty() {
-        let offset = source.get(..*cursor)?.encode_utf16().count();
-        return Some((offset, offset));
-    }
-    let relative = source.get(*cursor..)?.find(searchable)?;
-    let start_byte = *cursor + relative;
-    let end_byte = start_byte + searchable.len();
-    *cursor = end_byte;
-    Some((
-        source.get(..start_byte)?.encode_utf16().count(),
-        source.get(..end_byte)?.encode_utf16().count(),
-    ))
 }
 
 fn first_changed_page(pages: &[LayoutPage], snapshot: &[(usize, usize)]) -> usize {

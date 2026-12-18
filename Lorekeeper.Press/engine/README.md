@@ -1,4 +1,4 @@
-# Press engine 1.0.0
+# Press engine 1.1.0
 
 Press typesets English, left-to-right text and writes PDF offline. A flow job
 describes the pages the caller wants. The engine never inserts a title, cover,
@@ -120,3 +120,16 @@ materials and SHA-256 inventory. `-Development` selects a development build.
 Verify each file against `integrity.json` from a trusted build. The manifest
 alone cannot authenticate its own origin. Keep font licenses and the
 [unaltered ICC profile terms](assets/profiles/SOURCE.md) with the binary.
+
+## Reusing final positions
+
+Use `resolved::Page::resolve` in the active font scope. The immutable result
+holds the layout, ordered runs, label and source font glyphs. Coordinates
+are PDF points from the bottom left before line rotation and sheet bleed
+translation. Cluster ranges are half-open UTF-16 offsets within the rendered
+line. Byte ranges address the individual run. Flow line source offsets
+exclude inserted hyphens. Generated matter may have no editable source.
+Keep the same font scope for `font::subset_for_resolved` and
+`pdf::render_resolved`. Missing subset entries fail encoding. The wrapper
+`render_pages` resolves its pages on entry. The bundled inspector requires
+a native target. Composition and encoding also build for wasm32.

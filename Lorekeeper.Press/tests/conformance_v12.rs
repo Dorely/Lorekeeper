@@ -29,7 +29,7 @@ fn describe_exposes_the_owned_versioned_capability_contract() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("describe JSON");
 
     assert_eq!(value["protocolVersion"], 15);
-    assert_eq!(value["rendererVersion"], "2.2.0");
+    assert_eq!(value["rendererVersion"], "2.3.0");
     assert_eq!(value["engineVersion"], press_engine::VERSION);
     assert_eq!(
         value["profiles"],
@@ -79,6 +79,73 @@ fn v13_fixture_uses_current_designed_page_names() {
     let output = job.render();
     assert!(output.status.success(), "stderr={}", stderr(&output));
     assert_eq!(response(&output)["protocolVersion"], 15);
+}
+
+fn proof(job: &PreparedJob) -> Value {
+    let output = run(&["resolve", "--job-root", job.root.path().to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value = response(&output);
+    assert_eq!(value["schema"], "resolved-book-v1");
+    value
+}
+
+fn compare_positions(book: &Value, path: &Path) {
+    let pdf = Document::load(path).unwrap();
+    let pages = book["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), pdf.get_pages().len());
+    for (page, id) in pages.iter().zip(pdf.get_pages().into_values()) {
+        let commands = lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap();
+        let mut positions = Vec::new();
+        let mut shown = 0;
+        let mut images = 0;
+        for op in commands.operations {
+            match op.operator.as_str() {
+                "Tm" => positions.push((
+                    op.operands[4].as_float().unwrap(),
+                    op.operands[5].as_float().unwrap(),
+                )),
+                "Tj" => {
+                    assert_ne!(op.operands[0].as_str().unwrap(), [0, 0]);
+                    shown += 1;
+                }
+                "Do" => images += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(images, page["layout"]["images"].as_array().unwrap().len());
+        let mut expected = page["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|runs| runs.as_array().unwrap())
+            .chain((!page["label"].is_null()).then_some(&page["label"]))
+            .flat_map(|r| r["glyphs"].as_array().unwrap())
+            .map(|g| {
+                (
+                    g["x"].as_f64().unwrap() as f32,
+                    g["y"].as_f64().unwrap() as f32,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(shown, expected.len());
+        assert_eq!(positions.len(), expected.len());
+        positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for ((x, y), (a, b)) in positions.into_iter().zip(expected) {
+            assert!((x - a).abs() <= 0.001 && (y - b).abs() <= 0.001);
+        }
+    }
+}
+
+#[test]
+fn resolved_pages_match_encoded_glyphs_and_images() {
+    for fixture in ["rich-content-v14.json", "full-model-v13.json"] {
+        let job = PreparedJob::from_fixture_with_profile(fixture, "generic-digital-pdf-v1");
+        let book = proof(&job);
+        let output = job.render();
+        assert!(output.status.success(), "{}", stderr(&output));
+        compare_positions(&book, &job.artifact(&response(&output), "book-pdf"));
+    }
 }
 
 #[test]
@@ -536,7 +603,7 @@ fn kdp_fixture_renders_pdf_17_with_complete_semantic_evidence() {
     );
     let response = response(&output);
     assert_eq!(response["protocolVersion"], 15);
-    assert_eq!(response["rendererVersion"], "2.2.0");
+    assert_eq!(response["rendererVersion"], "2.3.0");
     assert_eq!(response["status"], "completed");
     assert_eq!(response["evidence"]["validationStatus"], "validated");
     assert_eq!(response["evidence"]["pdfVersion"], "1.7");
@@ -1646,6 +1713,8 @@ fn declared_project_font_is_shaped_subsetted_and_embedded_without_fallback() {
         .collect::<Vec<_>>();
     assert!(run_faces.contains(&"Custom0"));
 
+    let book = proof(&job);
+    assert_eq!(book["faces"]["Custom0"], hex_hash(CUSTOM_FONT));
     let output = job.render();
     assert!(
         output.status.success(),
@@ -1654,6 +1723,7 @@ fn declared_project_font_is_shaped_subsetted_and_embedded_without_fallback() {
         stderr(&output)
     );
     let rendered = response(&output);
+    compare_positions(&book, &job.artifact(&rendered, "book-pdf"));
     let inspection = inspect(&job.artifact(&rendered, "book-pdf"));
     assert!(
         inspection

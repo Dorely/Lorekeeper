@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use harfrust::{FontRef, ShapeOptions, ShaperData, UnicodeBuffer};
@@ -415,22 +415,19 @@ impl EmbeddedFont {
             .collect()
     }
 
+    pub fn cid(&self, id: u16) -> Result<u16, Diagnostic> {
+        self.glyph_ids.get(&id).copied().ok_or_else(|| {
+            Diagnostic::error(
+                "PRESS_FONT_SUBSET_FAILED",
+                "Resolved glyph missing from subset.",
+            )
+        })
+    }
+
     pub fn outline_edges(
         &self,
-        text: &str,
-        size: f32,
-        origin_x: f32,
-        baseline_y: f32,
-        character_spacing: f32,
-        word_spacing: f32,
-    ) -> Result<(Vec<OutlineEdge>, f32), Diagnostic> {
-        let shaping_font = FontRef::new(&self.source).expect("validated font source");
-        let data = ShaperData::new(&shaping_font);
-        let shaper = data.shaper(&shaping_font).build();
-        let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(text);
-        buffer.guess_segment_properties();
-        let shaped = shaper.shape(buffer, ShapeOptions::default());
+        run: &crate::resolved::Run,
+    ) -> Result<Vec<OutlineEdge>, Diagnostic> {
         let outline_font = OutlineFontRef::new(&self.source).map_err(|_| {
             Diagnostic::error(
                 "PRESS_FONT_INVALID",
@@ -438,51 +435,121 @@ impl EmbeddedFont {
             )
         })?;
         let outlines = outline_font.outline_glyphs();
-        let scale = size / self.units_per_em;
-        let mut cursor_x = origin_x;
         let mut edges = Vec::new();
-        for (index, (info, position)) in shaped
-            .glyph_infos()
-            .iter()
-            .zip(shaped.glyph_positions())
-            .enumerate()
-        {
-            if let Some(glyph) = outlines.get(GlyphId::new(info.glyph_id)) {
-                let mut pen = EdgePen::new([
-                    cursor_x + position.x_offset as f32 * scale,
-                    baseline_y + position.y_offset as f32 * scale,
-                ]);
+        for item in &run.glyphs {
+            if let Some(glyph) = outlines.get(GlyphId::new(u32::from(item.id))) {
+                let mut pen = EdgePen::new([item.x, item.y]);
                 glyph
                     .draw(
-                        DrawSettings::unhinted(Size::new(size), LocationRef::default()),
+                        DrawSettings::unhinted(Size::new(run.size), LocationRef::default()),
                         &mut pen,
                     )
                     .map_err(|_| {
-                        Diagnostic::error(
-                            "PRESS_FONT_INVALID",
-                            "A font outline could not be drawn for opacity flattening.",
-                        )
+                        Diagnostic::error("PRESS_FONT_INVALID", "Unable to draw glyph outline.")
                     })?;
                 edges.extend(pen.edges);
             }
-            cursor_x += position.x_advance as f32 * scale;
-            if index + 1 < shaped.glyph_infos().len() {
-                cursor_x += character_spacing;
-            }
-            if text
-                .get(info.cluster as usize..)
-                .and_then(|remaining| remaining.chars().next())
-                .is_some_and(char::is_whitespace)
-            {
-                cursor_x += word_spacing;
-            }
         }
-        Ok((edges, cursor_x - origin_x))
+        Ok(edges)
     }
 }
 
+pub fn with_face<T>(face: FontFace, f: impl FnOnce(&[u8]) -> T) -> T {
+    f(&font_source(face))
+}
+
+pub fn place(
+    face: FontFace,
+    text: &str,
+    size: f32,
+    x: f32,
+    baseline: f32,
+    spacing: (f32, f32),
+) -> Result<crate::resolved::Run, Diagnostic> {
+    use crate::resolved::{Glyph, Run};
+    let source = font_source(face);
+    let font = FontRef::new(&source)
+        .map_err(|_| Diagnostic::error("PRESS_FONT_INVALID", "Invalid font."))?;
+    let data = ShaperData::new(&font);
+    let shaper = data.shaper(&font).build();
+    let scale = size / shaper.units_per_em() as f32;
+    let mut buffer = UnicodeBuffer::new();
+    buffer.push_str(text);
+    buffer.guess_segment_properties();
+    let shaped = shaper.shape(buffer, ShapeOptions::default());
+    let infos = shaped.glyph_infos();
+    let mut glyphs = Vec::with_capacity(infos.len());
+    let mut advance = 0.;
+    let mut utf16 = 0u32;
+    let mut cursor = 0;
+    for (i, (info, pos)) in infos.iter().zip(shaped.glyph_positions()).enumerate() {
+        let start = info.cluster as usize;
+        if start < cursor || !text.is_char_boundary(start) {
+            return Err(Diagnostic::error(
+                "PRESS_LANGUAGE_UNSUPPORTED",
+                "Expected left-to-right clusters.",
+            ));
+        }
+        utf16 += text[cursor..start].encode_utf16().count() as u32;
+        cursor = start;
+        let end = infos[i + 1..]
+            .iter()
+            .find(|next| next.cluster != info.cluster)
+            .map_or(text.len(), |n| n.cluster as usize);
+        let cluster = text.get(start..end).ok_or_else(|| {
+            Diagnostic::error("PRESS_LANGUAGE_UNSUPPORTED", "Invalid cluster order.")
+        })?;
+        if info.glyph_id == 0 {
+            return Err(Diagnostic::error(
+                "PRESS_GLYPH_MISSING",
+                format!(
+                    "The selected font does not cover U+{:04X}.",
+                    cluster.chars().next().unwrap_or_default() as u32
+                ),
+            ));
+        }
+        let origin = x + advance + pos.x_offset as f32 * scale;
+        let before = advance;
+        advance += pos.x_advance as f32 * scale;
+        if i + 1 < infos.len() {
+            advance += spacing.0;
+        }
+        if cluster.starts_with(char::is_whitespace) {
+            advance += spacing.1;
+        }
+        glyphs.push(Glyph {
+            id: info.glyph_id as u16,
+            x: origin,
+            y: baseline + pos.y_offset as f32 * scale,
+            advance: advance - before,
+            start: utf16,
+            end: utf16 + cluster.encode_utf16().count() as u32,
+            byte_start: start as u32,
+            byte_end: end as u32,
+        });
+    }
+    Ok(Run {
+        face,
+        size,
+        x,
+        baseline,
+        width: advance,
+        underline: false,
+        strikethrough: false,
+        glyphs,
+    })
+}
+
 pub fn subset_for_text(text: &str) -> Result<EmbeddedFont, Diagnostic> {
-    subset_for_face(FontFace::SerifRegular, text)
+    let mut uses = BTreeMap::new();
+    for line in text.lines() {
+        add_glyphs(
+            &mut uses,
+            &place(FontFace::SerifRegular, line, 1., 0., 0., (0., 0.))?,
+            line,
+        );
+    }
+    subset_for_face(FontFace::SerifRegular, uses)
 }
 
 pub fn measure_text(face: FontFace, text: &str, size: f32) -> f32 {
@@ -505,103 +572,59 @@ pub fn measure_text(face: FontFace, text: &str, size: f32) -> f32 {
 pub fn subset_for_layout(
     pages: &[LayoutPage],
 ) -> Result<BTreeMap<FontFace, EmbeddedFont>, Diagnostic> {
-    let mut text_by_face = BTreeMap::<FontFace, String>::new();
+    let resolved = crate::resolved::resolve(pages, 0., 0.)?;
+    subset_for_resolved(resolved.iter())
+}
+
+fn add_glyphs(uses: &mut BTreeMap<u16, Vec<char>>, run: &crate::resolved::Run, text: &str) {
+    for g in &run.glyphs {
+        uses.entry(g.id).or_insert_with(|| {
+            text[g.byte_start as usize..g.byte_end as usize]
+                .chars()
+                .collect()
+        });
+    }
+}
+
+pub fn subset_for_resolved<'a>(
+    pages: impl IntoIterator<Item = &'a crate::resolved::Page>,
+) -> Result<BTreeMap<FontFace, EmbeddedFont>, Diagnostic> {
+    let mut uses = BTreeMap::<FontFace, BTreeMap<u16, Vec<char>>>::new();
     for page in pages {
-        for line in &page.lines {
-            if line.runs.is_empty() {
-                text_by_face
-                    .entry(FontFace::SerifRegular)
-                    .or_default()
-                    .push_str(&line.text);
-            } else {
-                for run in &line.runs {
-                    text_by_face
-                        .entry(run.face)
-                        .or_default()
-                        .push_str(&run.text);
-                }
+        for (line, runs) in page.layout.lines.iter().zip(&page.lines) {
+            for (index, run) in runs.iter().enumerate() {
+                let text = line.runs.get(index).map_or(&line.text, |r| &r.text);
+                add_glyphs(uses.entry(run.face).or_default(), run, text);
             }
         }
-        if let Some(label) = page.page_label.as_deref() {
-            text_by_face
-                .entry(FontFace::SerifRegular)
-                .or_default()
-                .push_str(label);
+        if let (Some(label), Some(text)) = (&page.label, &page.layout.page_label) {
+            add_glyphs(uses.entry(label.face).or_default(), label, text);
         }
     }
-    if text_by_face.is_empty() {
-        text_by_face.insert(FontFace::SerifRegular, " ".to_owned());
+    if uses.is_empty() {
+        uses.entry(FontFace::SerifRegular).or_default();
     }
-    text_by_face
-        .into_iter()
-        .map(|(face, text)| subset_for_face(face, &text).map(|font| (face, font)))
+    uses.into_iter()
+        .map(|(face, glyphs)| subset_for_face(face, glyphs).map(|font| (face, font)))
         .collect()
 }
 
-fn subset_for_face(face: FontFace, text: &str) -> Result<EmbeddedFont, Diagnostic> {
+fn subset_for_face(
+    face: FontFace,
+    mut old_unicode: BTreeMap<u16, Vec<char>>,
+) -> Result<EmbeddedFont, Diagnostic> {
     let source = font_source(face);
-    let font = FontRef::new(&source).map_err(|_| {
-        Diagnostic::error(
-            "PRESS_FONT_INVALID",
-            format!(
-                "The bundled {} font could not be parsed.",
-                postscript_name(face)
-            ),
-        )
-    })?;
+    let font = FontRef::new(&source)
+        .map_err(|_| Diagnostic::error("PRESS_FONT_INVALID", "Invalid font data."))?;
     let data = ShaperData::new(&font);
     let shaper = data.shaper(&font).build();
     let units_per_em = shaper.units_per_em() as f32;
-    let mut runs = text
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    runs.push(" ".to_owned());
-    let mut old_glyphs = BTreeSet::new();
-    let mut old_widths = BTreeMap::new();
-    let mut old_unicode = BTreeMap::<u16, Vec<char>>::new();
-    for run in runs {
-        let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(&run);
-        buffer.guess_segment_properties();
-        let shaped = shaper.shape(buffer, ShapeOptions::default());
-        let infos = shaped.glyph_infos();
-        let positions = shaped.glyph_positions();
-        for (index, info) in infos.iter().enumerate() {
-            let cluster = info.cluster as usize;
-            let next_cluster = infos[index + 1..]
-                .iter()
-                .map(|next| next.cluster as usize)
-                .find(|next| *next > cluster)
-                .unwrap_or(run.len());
-            let characters = run
-                .get(cluster..next_cluster)
-                .unwrap_or("")
-                .chars()
-                .collect::<Vec<_>>();
-            if info.glyph_id == 0 {
-                let missing = characters.first().copied().unwrap_or('\0');
-                return Err(Diagnostic::error(
-                    "PRESS_GLYPH_MISSING",
-                    format!("The bundled fonts do not cover U+{:04X}.", missing as u32),
-                ));
-            }
-            let old_gid = info.glyph_id as u16;
-            old_glyphs.insert(old_gid);
-            old_widths.entry(old_gid).or_insert_with(|| {
-                positions
-                    .get(index)
-                    .map_or(units_per_em as i32 / 2, |position| position.x_advance)
-                    as f32
-            });
-            if !characters.is_empty() {
-                old_unicode.entry(old_gid).or_insert(characters);
-            }
-        }
-    }
-
-    let old_glyphs = old_glyphs.into_iter().collect::<Vec<_>>();
+    add_glyphs(
+        &mut old_unicode,
+        &place(face, " ", 1., 0., 0., (0., 0.))?,
+        " ",
+    );
+    let old_glyphs = old_unicode.keys().copied().collect::<Vec<_>>();
     let mapper = GlyphRemapper::new_from_glyphs_sorted(&old_glyphs);
     let subset = subsetter::subset(&source, 0, &mapper).map_err(|error| {
         Diagnostic::error(

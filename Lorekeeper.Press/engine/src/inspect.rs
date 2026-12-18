@@ -847,7 +847,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::font::subset_for_text;
+    use crate::font::subset_for_layout;
     use crate::model::{FontFace, LayoutLine, LayoutPage, PageKind};
     use crate::pdf::write_pdf;
 
@@ -933,8 +933,6 @@ mod tests {
                 crate::pdf::ImageColorSpace::Rgb
             },
         };
-        let font = subset_for_text("Inspector fixture").expect("font");
-        let fonts = BTreeMap::from([(FontFace::SerifRegular, font)]);
         let page = LayoutPage {
             kind: PageKind::Body,
             flow_page_id: None,
@@ -974,6 +972,7 @@ mod tests {
             page_label: Some("1".to_owned()),
             bookmark: None,
         };
+        let fonts = subset_for_layout(std::slice::from_ref(&page)).expect("complete page subset");
         let bytes = write_pdf(&[page], &fonts, &BTreeMap::new(), &options).expect("write");
         fs::write(&path, bytes).expect("fixture PDF");
         (root, path, options)

@@ -1,6 +1,6 @@
 [package]
 name = "press-engine"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 publish = false
 license-file = "LICENSE"
@@ -15,7 +15,6 @@ path = "src/main.rs"
 flate2 = "=1.1.9"
 harfrust = "=0.12.0"
 hypher = { version = "=0.1.7", default-features = false, features = ["alloc", "english"] }
-lopdf = { version = "=0.44.0", default-features = false }
 moxcms = { version = "=0.9.0", default-features = false, features = ["lut"] }
 pdf-writer = "=0.15.0"
 png = "=0.18.1"
@@ -28,4 +27,7 @@ unicode-linebreak = "=0.1.5"
 jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
 zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
 zune-core = { version = "=0.5.1", default-features = false, features = ["std"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lopdf = { version = "=0.44.0", default-features = false }
 tempfile = "=3.23.0"
