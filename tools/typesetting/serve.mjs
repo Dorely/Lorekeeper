@@ -14,7 +14,7 @@ const bundle = () =>
     });
 const assets = new Map([
     ["/proof", ["text/html", () => readFileSync("proof.html")]],
-    ["/draw.mjs", ["text/javascript", () => readFileSync("draw.mjs")]],
+    ["/draw.mjs", ["text/javascript", () => readFileSync("../../Lorekeeper/wwwroot/js/press-draw.js")]],
     ["/proof.mjs", ["text/javascript", () => readFileSync("proof.mjs")]],
     ["/pixel.png", ["image/png", readFileSync("dist/pixel.png")]],
     ...["rich", "book", "custom"].flatMap((name) => [

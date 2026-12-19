@@ -185,6 +185,14 @@ public sealed class PublishService(
             cancellationToken);
     }
 
+    // Advisory only. The editor checks the saved revision and overlays newer
+    // local edits. Exports always recapture through the live authoring fence.
+    public Task<PublishDocument> GetSavedTypesetDocumentAsync(
+        Guid projectId, Guid? editionId, CancellationToken cancellationToken) =>
+        editionId is Guid release
+            ? GetDocumentCoreAsync(projectId, release, cancellationToken)
+            : GetCoreDocumentCoreAsync(projectId, cancellationToken);
+
     public Task<PublishDocument> GetCoreDocumentAsync(
         Guid projectId,
         CancellationToken cancellationToken = default) =>

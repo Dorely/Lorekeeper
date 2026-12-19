@@ -281,6 +281,15 @@ public sealed class ProjectVersionHistoryService(
         return failedOperations.Count;
     }
 
+    // Passive chrome observes committed database state under the same project
+    // lease. Freezing a writer on every autosave interrupts the next keystroke.
+    // Explicit reviews, checkpoints and mutations still require the live fence.
+    internal Task<ProjectVersionStatusView?> GetSavedStatusAsync(Guid projectId, CancellationToken cancellationToken) =>
+        GetStatusCoreAsync(projectId, includeCurrentSnapshotHash: false, cancellationToken);
+
+    internal Task<ProjectVersionReviewView?> GetSavedReviewAsync(Guid projectId, CancellationToken cancellationToken) =>
+        GetReviewCoreAsync(projectId, targets: null, cancellationToken);
+
     public Task<ProjectVersionStatusView?> GetStatusAsync(
         Guid projectId,
         bool includeCurrentSnapshotHash = true,

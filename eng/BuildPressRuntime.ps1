@@ -26,6 +26,8 @@ Push-Location $pressRoot
 try {
     & cargo @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+    & cargo rustc --locked -p lorekeeper-press --lib --release --target wasm32-unknown-unknown --crate-type cdylib
+    if ($LASTEXITCODE -ne 0) { throw "Press editor build failed with exit code $LASTEXITCODE" }
     $metadata = (& cargo metadata --locked --format-version 1 | ConvertFrom-Json)
     if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed with exit code $LASTEXITCODE" }
 }
@@ -47,6 +49,7 @@ $executable = Join-Path $pressRoot "target/$cargoProfile/$executableName"
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw "The native Press executable was not produced." }
 Copy-Item -LiteralPath $executable -Destination (Join-Path $runtimeRoot $executableName)
 
+Copy-Item -LiteralPath (Join-Path $metadata.target_directory 'wasm32-unknown-unknown/release/lorekeeper_press.wasm') -Destination (Join-Path $runtimeRoot 'editor.wasm')
 Write-PressResources -RuntimeRoot $runtimeRoot -Metadata $metadata -LockedChecksums $lockedChecksums -EditorFonts (Join-Path $repositoryRoot 'Lorekeeper/wwwroot/fonts')
 
 $descriptionText = & (Join-Path $runtimeRoot $executableName) describe --json

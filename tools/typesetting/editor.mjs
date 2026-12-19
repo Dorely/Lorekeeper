@@ -1,4 +1,4 @@
-import { draw } from "./draw.mjs";
+import { draw } from "../../Lorekeeper/wwwroot/js/press-draw.js";
 import { Schema } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";

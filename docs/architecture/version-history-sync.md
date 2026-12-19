@@ -83,6 +83,12 @@ generations. Git capture and restore use the resulting canonical state only;
 writers resume after the consumer releases the fence. Network transport and
 projection repair do not retain an EF context across that client flush.
 
+Passive checkpoint and review indicators observe the last saved state under
+the project lease. Their background refresh after autosave does not freeze
+the editor or flush subsequent typing. The indicator can therefore trail an
+unsaved draft. Explicit live reads and actions retain their existing fence,
+target validation and concurrency checks.
+
 ### Snapshot contract
 
 The format ID remains `lorekeeper.version-history-snapshot`. Current schema v13

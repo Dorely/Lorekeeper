@@ -217,11 +217,8 @@
             var status = await Task.Run(async () =>
             {
                 using var scope = ScopeFactory.CreateScope();
-                var versionHistory = scope.ServiceProvider.GetRequiredService<IProjectVersionHistoryService>();
-                return await versionHistory.GetStatusAsync(
-                    projectId,
-                    includeCurrentSnapshotHash: false,
-                    cancellation.Token);
+                var versionHistory = scope.ServiceProvider.GetRequiredService<ProjectVersionHistoryService>();
+                return await versionHistory.GetSavedStatusAsync(projectId, cancellation.Token);
             }, cancellation.Token);
             if (IsCurrent(generation) && _project?.Id == projectId && _latestReview is null)
                 _status = status;

@@ -18,9 +18,13 @@ licensed PDF software. Everything stays in one project on your own computer.
 
 https://github.com/user-attachments/assets/64498034-7feb-4a12-a66c-748eeffa59f9
 
-The [interactive typesetting study](tools/typesetting/README.md) lets developers
-try free-flow Manuscript and paginated Typeset on disposable sample text.
-The installed editor and saved project format are unchanged.
+In the development build, open **Editor → Edit** and choose **Manuscript**
+for free-flow writing or **Typeset** to edit prose directly on a Press page.
+Click a line to place the caret. Use the arrows beside the page number to turn
+pages and the minus and plus buttons to zoom. Both views share the same draft,
+Undo and autosave. Switch to Manuscript for structured content such as tables
+and note references. Read still previews the selected chapter. Typeset uses
+the book around it, so generated matter can change the page number.
 
 The 90-second [trailer](media/trailer/README.md) is one live end-to-end run in a
 synthetic project, from premise to prepared book files, with captions,

@@ -1,3 +1,7 @@
+// The worker uses the compositor without file, inspection or publication entry points.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
+#[cfg(target_arch = "wasm32")]
+mod interactive;
 use press_engine::flow::*;
 use press_engine::pdf::render_resolved;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -13,6 +17,7 @@ use crate::font::{
     subset_for_layout,
 };
 use crate::image::{DecodedImage, EmbeddedImage, prepare_images};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::inspect;
 use crate::model::{
     Artifact, CoverSurfaceEvidence, Diagnostic, FontEvidence, FontFace, FontFamily, ImageEvidence,
@@ -531,6 +536,7 @@ impl LayoutTolerance {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(job_root: &Path) -> RenderResult<()> {
     let (request, _) = load_request(job_root)?;
     bind_job_id(run_parsed(job_root, &request, None), &request.job_id)
@@ -588,6 +594,7 @@ fn partition_images(
     (interior, cover)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn resolve_book(job_root: &Path) -> RenderResult<()> {
     let (request, digest) = load_request(job_root)?;
     bind_job_id(
@@ -596,6 +603,7 @@ pub fn resolve_book(job_root: &Path) -> RenderResult<()> {
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -> RenderResult<()> {
     report_progress(job_root, request, 1, "Validating input");
     let mut validation_progress = |completed: usize, total: usize| {
@@ -652,17 +660,8 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
     if request.render_mode == RenderMode::Preview {
         append_preview_cover_warnings(request, &mut layout.diagnostics);
     }
-    if !cover_only && let Some(product) = request.print_artifact_profile.as_ref() {
-        while layout.pages.len() < product.minimum_pages {
-            let mut manufacturing_page = empty_body_page();
-            manufacturing_page.kind = PageKind::Blank;
-            layout.pages.push(manufacturing_page);
-        }
-        if !layout.pages.len().is_multiple_of(2) {
-            let mut manufacturing_page = empty_body_page();
-            manufacturing_page.kind = PageKind::Blank;
-            layout.pages.push(manufacturing_page);
-        }
+    if !cover_only {
+        pad_print_interior(request, &mut layout);
     }
     if layout.pages.len() > MAX_PAGES {
         return Err(Box::new(RenderResponse::failed(
@@ -781,16 +780,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
             ))
         })?;
         layout.pages.insert(0, cover.clone());
-        for entry in &mut layout.page_map {
-            entry.page_number += 1;
-        }
-        for page in &mut layout.pages {
-            for line in &mut page.lines {
-                if let Some(target) = &mut line.link_page {
-                    *target += 1;
-                }
-            }
-        }
+        offset_interior_references(&mut layout);
     }
     let resolve_error = |d| Box::new(RenderResponse::failed("rejected", d));
     let bleed = request.trim.bleed_inches * 72.;
@@ -2469,6 +2459,34 @@ fn paginate(request: &RenderRequest) -> RenderResult<LayoutDocument> {
     paginate_with_cancellation(request, None, LayoutTolerance::default())
 }
 
+fn pad_print_interior(request: &RenderRequest, layout: &mut LayoutDocument) {
+    if let Some(product) = request.print_artifact_profile.as_ref() {
+        while layout.pages.len() < product.minimum_pages {
+            let mut manufacturing_page = empty_body_page();
+            manufacturing_page.kind = PageKind::Blank;
+            layout.pages.push(manufacturing_page);
+        }
+        if !layout.pages.len().is_multiple_of(2) {
+            let mut manufacturing_page = empty_body_page();
+            manufacturing_page.kind = PageKind::Blank;
+            layout.pages.push(manufacturing_page);
+        }
+    }
+}
+
+fn offset_interior_references(layout: &mut LayoutDocument) {
+    for entry in &mut layout.page_map {
+        entry.page_number += 1;
+    }
+    for page in &mut layout.pages {
+        for line in &mut page.lines {
+            if let Some(target) = &mut line.link_page {
+                *target += 1;
+            }
+        }
+    }
+}
+
 fn paginate_with_cancellation(
     request: &RenderRequest,
     job_root: Option<&Path>,
@@ -3082,11 +3100,24 @@ fn paginate_once(
                                 gap_before,
                             )
                         } else {
-                            let runs = display_block_runs(document, &block, &style, &text);
                             check_layout_cancellation(job_root)?;
-                            append_styled_runs_with_gap(
-                                &mut pages, &text, &runs, trim, &style, language, gap_before,
-                            )
+                            let place = |pages: &mut FlowPages| {
+                                let runs = display_block_runs(document, &block, &style, &text);
+                                append_styled_runs_with_gap(
+                                    pages, &text, &runs, trim, &style, language, gap_before,
+                                )
+                            };
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let first = place(&mut pages);
+                            #[cfg(target_arch = "wasm32")]
+                            let first = interactive::place_prose(
+                                &mut pages,
+                                chapter_ordinal,
+                                &block,
+                                gap_before,
+                                place,
+                            );
+                            first
                         }
                     };
                     if block_type.eq_ignore_ascii_case("blockquote") || is_blockquote_role(&block) {

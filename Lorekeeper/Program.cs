@@ -389,7 +389,8 @@ builder.Services.AddScoped<IEditionContentService, EditionContentService>();
 builder.Services.AddScoped<IPublicationActorContext, PublicationActorContext>();
 builder.Services.Configure<PublicationPressOptions>(
     builder.Configuration.GetSection(PublicationPressOptions.SectionName));
-builder.Services.AddSingleton<IPublicationPressRuntime, PublicationPressRuntime>();
+builder.Services.AddSingleton<PublicationPressRuntime>();
+builder.Services.AddSingleton<IPublicationPressRuntime>(services => services.GetRequiredService<PublicationPressRuntime>());
 builder.Services.AddSingleton<IPublicationPressInstallationRoot, PublicationPressInstallationRoot>();
 builder.Services.AddSingleton<IPublicationRenderQueue, PublicationRenderQueue>();
 builder.Services.AddScoped<IPublicationRenderService, PublicationRenderService>();
@@ -474,6 +475,8 @@ app.UseWhen(context => !ExternalAccessHttpGate.IsExternalRequest(context), branc
 app.UseAntiforgery();
 
 app.MapStaticAssets();
+app.MapGet("/js/press-layout.wasm", (PublicationPressRuntime press) =>
+    Results.File(press.OpenEditorModule(), "application/wasm"));
 app.MapRazorComponents<Lorekeeper.Components.App>()
     .AddInteractiveServerRenderMode();
 

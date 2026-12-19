@@ -3,8 +3,8 @@
 **Status** — Phases 1 and 2 are complete. The [document decision and migration plan](decisions/0004-manuscript-format.md)
 select constrained XHTML and separate CSS. The current writer remains v7.
 [Independent Press](decisions/0005-independent-press.md) now builds on its own.
-Phase 3 has a [working study and measured results](evidence/interactive-typesetting.md).
-Input accessibility and complex reflow remain open. See the [architecture map](architecture.md)
+Phase 3 is [available in the development app](evidence/interactive-typesetting.md).
+Platform accessibility acceptance remains open. See the [architecture map](architecture.md)
 for what ships today and [VISION](../VISION.md) for product goals.
 
 The order matters. Prove the book can be represented, typeset and edited before
@@ -113,13 +113,13 @@ distribution are separate decisions.
 
 ## 3. Interactive typesetting
 
-**In progress.** The [study](../tools/typesetting/README.md) supports
-Manuscript and Typeset modes. The [evidence](evidence/interactive-typesetting.md)
-favors ProseMirror and a Wasm worker for interactive prose, with native
-Press for production. Press now resolves source glyphs before encoding.
-The shipping [chapter preview](../Lorekeeper/Composition/ChapterPreviewService.cs)
-and [Read](../Lorekeeper/Components/Pages/Projects/ChapterReadPreview.razor)
-still use their existing paths. The study changes no project data.
+**Integrated for testing.** Edit offers Manuscript and Typeset on one
+authoring session. Read and Typeset use the same Press glyph painter.
+Read uses the selected chapter and its page setup. Typeset includes
+the surrounding publication. The [study](../tools/typesetting/README.md)
+and [evidence](evidence/interactive-typesetting.md) distinguish prototype
+results, app checks, conservative reflow and remaining acceptance work.
+Keep the Phase 4 decision separate from the rollout of this editor.
 
 ### Acceptance criteria
 

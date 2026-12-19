@@ -1,4 +1,4 @@
-# Interactive typesetting prototype
+# Interactive typesetting
 
 Budget recorded before the runtime comparison on Windows 10 Pro, Ryzen 7
 9700X (8 cores, 16 logical processors), 32 GiB installed class, Rust 1.97.1,
@@ -140,7 +140,7 @@ story, so it has different breaks from the runtime benchmark. Reopened
 the exported 400-page PDF independently and found the first and last edits
 and a structure tree. No production app or author project was opened.
 
-## Acceptance still open
+## Study limitations
 
 The lab proves editable paragraph flow with marks. Complex books are
 composed in full and viewed read-only. Incremental reuse for a change that
@@ -156,3 +156,50 @@ Accented keystrokes and the accessibility tree alone cannot establish that.
 Repeat these on a synthetic draft in both modes, including correction of
 a missing glyph, and verify focus and selection after a page boundary.
 Keep Phase 4 on hold until these results support the choice.
+
+## Development app
+
+The [shipped adapter comparison](../../tools/typesetting/compare-worker.mjs)
+runs the browser ABI on three synthetic v15 jobs derived from the chapter,
+rich-content and custom-font fixtures with a multi-page prose suffix.
+Fresh native composition and the persistent worker matched on all 50
+chapter pages across the initial, changed and restored states. The
+comparison checks page counts, layout, resolved glyphs and labels, source
+ranges, used outlines and image matrices. The earlier PDF inspection above
+is separate evidence. No screen pixel match is implied.
+
+Used a separate Debug output directory and a loopback development host
+with a disposable profile, database and synthetic project. In Chromium,
+verified free-flow and paginated editing, clicking into a line, typing in
+italics, paragraph splits, page navigation, immediate Undo before receipt,
+Redo, autosave, reopening, and selectable text on single and facing Read
+pages. A large append exposed repeated insertion after the same anchor.
+After the fix, four differently named paragraphs retained their order on
+disk and on reopen. The wire regression runs independently of the UI.
+
+On the same Windows machine, the development app used Release Wasm and
+a single synthetic chapter of 80,116 to 80,159 words in a 290-page book.
+Typed at both ends of the chapter, including bursts and individual keys.
+These are Chromium results, outside packaged Electron.
+
+| Measurement | Samples | Median | p95 |
+|---|---:|---:|---:|
+| Manuscript input to next frame | 87 | 7.5 ms | 14.4 ms |
+| Typeset input to next frame | 144 | 7.95 ms | 14.6 ms |
+| Typeset transaction to corrected page frame | 31 | 24.4 ms | 37.6 ms |
+| Background save to acknowledgement | 6 | 2.06 s | 2.76 s |
+
+Input timing starts at the accepted insertText event timestamp and ends
+at the next animation frame callback. It estimates responsiveness without
+measuring physical display latency. Both aggregate samples met the 16 ms
+target. The final 28 paced Typeset keystrokes reached 17.2 ms p95 and
+17.4 ms maximum. Page timing starts at the latest edit in each coalesced
+group and counts only current worker results. Save timing excludes the
+500 ms debounce. Typing continued during saves. After revision 25 was
+saved, reopening confirmed the text at both ends.
+
+Cold Read preview took roughly 30 to 40 seconds for this unusually long
+single chapter in native Debug composition. Read shows a loading indicator
+during that step. Once the trace arrives, selectable text is available
+while the worker paints. The initial delay and the outstanding platform
+input checks above still need attention before extending the client.

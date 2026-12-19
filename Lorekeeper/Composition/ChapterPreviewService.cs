@@ -21,7 +21,12 @@ public sealed record ChapterPreviewResult(
     string CacheKey,
     IReadOnlyList<ChapterPreviewDiagnostic> Diagnostics,
     IReadOnlyList<ChapterPreviewFont> Fonts,
-    IReadOnlyList<ChapterPreviewPageMap> PageMap);
+    IReadOnlyList<ChapterPreviewPageMap> PageMap)
+{
+    // Keep the validated trace input with the corresponding selectable text.
+    // Never expose the book payload through external preview responses.
+    internal byte[]? ScreenContext { get; init; }
+}
 
 public sealed record ChapterPreviewSource(
     ManuscriptDocument Document,
@@ -450,6 +455,9 @@ public sealed class ChapterPreviewService(
         }
         var cacheKey = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
+            projectId,
+            chapterId,
+            target = target.StorageKey,
             setup.Revision,
             Citations = formattedCitations,
             Chapters = chapters.Select(item => new { item.Id, item.ManuscriptRevision, item.UpdatedAt }),
@@ -689,7 +697,15 @@ public sealed class ChapterPreviewService(
                     diagnostic.Message)).ToArray(),
                 previewFonts.Select((font, index) => new ChapterPreviewFont(
                     $"Custom{index}", font.FamilyKey, font.Id, font.Weight, font.Italic, font.ContentType, font.ContentUrl)).ToArray(),
-                pageMap);
+                pageMap)
+            {
+                ScreenContext = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    request = payload,
+                    chapterId,
+                    fontUrls = previewFonts.Select(font => font.ContentUrl),
+                }, JsonOptions),
+            };
             Cache[cacheKey] = result;
             CacheOrder.Enqueue(cacheKey);
             while (Cache.Count > MaximumCachedPreviews && CacheOrder.TryDequeue(out var expired))

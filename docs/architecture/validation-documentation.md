@@ -55,6 +55,10 @@ For the current full run, use `dotnet build Lorekeeper.sln`, run
 `dotnet test Lorekeeper.Tests/Lorekeeper.Tests.csproj`, and run the semantic
 editor and Press commands below. For changes to the interactive study also
 follow its [locked builds and revision checks](../../tools/typesetting/README.md).
+The solution build also compiles the pinned wasm32-unknown-unknown target.
+For compositor, adapter or screen protocol changes run `node prepare.mjs`
+from `tools/typesetting` after building Debug. This compares the shipped
+worker with independent native composition and exercises PDF fixtures.
 Keep browser exercises manual and separately authorized. Include any new runtime's checks when adopted.
 For a release, use the driver's single preflight on the exact version commit.
 It runs the solution build, application tests,
@@ -107,6 +111,7 @@ changes, run:
 ```powershell
 npm ci --prefix tools/semantic-editor
 npm run build --prefix tools/semantic-editor
+node --test tools/semantic-editor/authoring-order.test.mjs
 ```
 
 Inspect the resulting committed bundle and notice changes. Windows and macOS

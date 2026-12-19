@@ -1684,6 +1684,45 @@ public sealed class PublicationRenderProcessor(
         return true;
     }
 
+    // Snapshot only. No render job, artifact or publication-state changes.
+    internal async Task<byte[]> BuildTypesetContextAsync(
+        Guid projectId, Guid chapterId, EditorContentTarget target, long revision, CancellationToken cancellationToken)
+    {
+        PublicationEdition? edition = null;
+        if (target.EditionId is Guid editionId)
+        {
+            await using var operation = await database.OpenReadAsync(cancellationToken);
+            edition = await operation.Db.PublicationEditions.AsNoTracking().SingleOrDefaultAsync(
+                item => item.ProjectId == projectId && item.Id == editionId
+                    && item.Status == PublicationEditionStatus.Draft && item.EditionSpecificContentEnabled,
+                cancellationToken) ?? throw new InvalidOperationException("This edition is no longer editable.");
+        }
+
+        var document = await publishing.GetSavedTypesetDocumentAsync(projectId, edition?.Id, cancellationToken);
+        var chapter = document.Sections.SelectMany(section => section.Chapters).SingleOrDefault(item => item.Id == chapterId);
+        if (chapter is null || chapter.Manuscript.Revision != revision)
+            throw new InvalidOperationException("The saved chapter is unavailable for this book revision.");
+
+        var job = new PublicationRenderJob
+        {
+            ProjectId = projectId,
+            Edition = edition,
+            EditionId = edition?.Id,
+            TargetKind = edition is null ? PublicationTargetKind.CoreBook : PublicationTargetKind.Release,
+            Scope = PublicationRenderScope.Interior,
+            ProfileId = ProfileFor(edition?.Format ?? PublicationEditionFormat.DigitalPdf, edition?.Vendor ?? PublicationVendor.Generic),
+        };
+        var digital = edition is null || edition.Format == PublicationEditionFormat.DigitalPdf;
+        var cover = digital && document.Cover is not null ? CoreCoverView(document) : null;
+        var prepared = await BuildRequestAsync(job, document, cover, cancellationToken);
+        return JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            request = prepared.Payload,
+            chapterId,
+            fontData = prepared.Fonts.Select(font => font.Data),
+        }, JsonOptions);
+    }
+
     private async Task<PressPreparedRequest> BuildRequestAsync(
         PublicationRenderJob job,
         PublishDocument document,

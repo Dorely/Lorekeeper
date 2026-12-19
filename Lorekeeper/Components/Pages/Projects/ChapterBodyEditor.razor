@@ -11,6 +11,7 @@
 @using System.Text.Json
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject Lorekeeper.Publish.PublicationRenderProcessor Press
 @inject IManuscriptStyleService Styles
 @inject IManuscriptService Manuscripts
 @inject IManuscriptAnnotationService Annotations
@@ -86,6 +87,18 @@
     private string? _pasteWarning;
     private string? _journalWarning;
     private CancellationTokenSource? _importCancellation;
+    private readonly CancellationTokenSource _typesetLifetime = new();
+
+    [JSInvokable]
+    public async Task<DotNetStreamReference> OpenTypesetContext(long revision)
+    {
+        ObjectDisposedException.ThrowIf(_disposed || _disposing, this);
+        if (AuthoringTargetIdOverride is not null)
+            throw new InvalidOperationException("Typeset requires a chapter.");
+
+        var data = await Press.BuildTypesetContextAsync(ProjectId, ChapterId, ContentTarget, revision, _typesetLifetime.Token);
+        return new DotNetStreamReference(new System.IO.MemoryStream(data, writable: false));
+    }
 
     [JSInvokable]
     public Task<string> ReadWordDocx(byte[] bytes) =>
@@ -194,6 +207,7 @@
                     {
                         projectId = ProjectId,
                         targetId = AuthoringTargetId(),
+                        typeset = AuthoringTargetIdOverride is null,
                     }, ManuscriptCodec.JsonOptions));
                 if (_disposed || _disposing)
                 {
@@ -1023,6 +1037,8 @@
             return;
 
         _disposing = true;
+        _typesetLifetime.Cancel();
+        _typesetLifetime.Dispose();
         if (_handle is not null)
         {
             AuthoringWriterFlushResult? flushed = null;

@@ -377,12 +377,12 @@
         using var scope = ScopeFactory.CreateScope();
         var projects = scope.ServiceProvider.GetRequiredService<IProjectService>();
         var chat = scope.ServiceProvider.GetRequiredService<IEditorChatService>();
-        var versionHistory = scope.ServiceProvider.GetRequiredService<IProjectVersionHistoryService>();
+        var versionHistory = scope.ServiceProvider.GetRequiredService<ProjectVersionHistoryService>();
         var acts = scope.ServiceProvider.GetRequiredService<IActService>();
 
         var reviewEditsEnabled = (await projects.GetByIdAsync(projectId, cancellationToken))?.ReviewEditsEnabled ?? false;
         var contestLocked = (await chat.GetEditorContestLockStateAsync(projectId, cancellationToken)).IsLocked;
-        var review = await versionHistory.GetReviewAsync(projectId, cancellationToken: cancellationToken);
+        var review = await versionHistory.GetSavedReviewAsync(projectId, cancellationToken);
         var orderedActs = await acts.ListAsync(projectId, cancellationToken);
         var actOrderById = orderedActs
             .Select((act, index) => (act.Id, index))

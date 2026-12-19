@@ -101,6 +101,14 @@ public sealed class PublicationPressRuntime(
         return start;
     }
 
+    internal Stream OpenEditorModule()
+    {
+        var root = ResolveVerified().RootPath;
+        var path = Path.Combine(root, "editor.wasm");
+        RequireOwnedFile(root, path, "editor.wasm");
+        return File.OpenRead(path);
+    }
+
     // Readiness and capability reads happen on interactive paths (every print-cover save), and hashing the
     // whole runtime there blocks the editor. A verified manifest is reused while no runtime file has changed
     // name, size, timestamp or attributes; any change, or an unreadable folder, falls back to full verification.

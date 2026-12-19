@@ -6,6 +6,7 @@ import {GapCursor, gapCursor} from "prosemirror-gapcursor";
 import {closeHistory} from "prosemirror-history";
 import {keymap} from "prosemirror-keymap";
 import {findImportPosition, insertSemanticFragment, journalImportResources} from "./semantic-import.js";
+import {createTypesetView} from "./typeset.js";
 import {createNoteEditor} from "./note-editor.js";
 
 const idsKey = new PluginKey("lorekeeper-block-ids");
@@ -772,7 +773,18 @@ export function roundTripManuscriptJson(json) {
 function blockIdPlugin() {
     return new Plugin({
         key: idsKey,
-        appendTransaction(_transactions, _oldState, newState) {
+        appendTransaction(transactions, oldState, newState) {
+            if (oldState.doc === newState.doc) return null;
+            // Text-only replacements cannot add duplicate IDs or orphan notes.
+            if (transactions.length === 1 && transactions[0].steps.length === 1) {
+                const step = transactions[0].steps[0];
+                if (step.slice?.openStart === 0 && step.slice.openEnd === 0 &&
+                    step.slice.content.content.every(child => child.isText)) {
+                    const start = oldState.doc.resolve(step.from);
+                    if (start.parent.isTextblock && start.sameParent(oldState.doc.resolve(step.to)) &&
+                        start.parent.content.content.every(child => child.isText)) return null;
+                }
+            }
             const seen = new Set();
             let transaction = newState.tr;
             let changed = false;
@@ -807,7 +819,7 @@ function listNumberingPlugin() {
         const decorations = [];
         const scopes = new Map();
         state.doc.descendants((node, position) => {
-            if (node.type.name !== "list_item" || !node.attrs.list) return true;
+            if (node.type.name !== "list_item" || !node.attrs.list) return !node.isTextblock;
             const list = node.attrs.list;
             const owner = state.doc.resolve(position).parent.attrs.id || "document";
             const key = `${owner}/${list.id}`;
@@ -1405,6 +1417,15 @@ function captureStableSelection(view) {
     if (selection instanceof NodeSelection) {
         const node = doc.nodeAt(selection.from);
         return node?.attrs?.id ? {blockId: node.attrs.id, node: true, anchorOffset: 0, headOffset: 0} : {};
+    }
+    const head = selection.$head;
+    if (head.parent.isTextblock && head.parent.attrs.id) {
+        return {
+            blockId: head.parent.attrs.id,
+            node: false,
+            anchorOffset: Math.max(0, selection.anchor - head.start()),
+            headOffset: head.parentOffset
+        };
     }
     let selected = null;
     doc.descendants((node, position) => {
@@ -2161,6 +2182,7 @@ function buildFindPanel(view, root) {
     preview.className = "semantic-find-preview";
     let currentMatch = 0;
     const update = () => {
+        if (panel.hidden) return;
         const matches = textBlockMatches(view.state.doc, find.value);
         const count = matches.length;
         currentMatch = count === 0 ? 0 : Math.min(currentMatch, count - 1);
@@ -2238,6 +2260,7 @@ function buildOutline(view) {
     const list = document.createElement("ol");
     panel.append(heading, list);
     const update = () => {
+        if (panel.hidden) return;
         list.replaceChildren();
         view.state.doc.descendants((node, position) => {
             if (node.type.name !== "heading") return;
@@ -3159,6 +3182,13 @@ export function authoringOperations(before, after) {
     const beforeById = new Map((before.content || []).map((block, index) => [block.id, {block, index}]));
     const afterById = new Map((after.content || []).map((block, index) => [block.id, {block, index}]));
 
+    // Several appends would share one "after" anchor and reverse on replay.
+    // Preserve the complete ordered splice as one fingerprint-checked operation.
+    let insertions = 0;
+    for (const id of afterById.keys()) {
+        if (!beforeById.has(id) && ++insertions > 1)
+            return [{kind: "replaceRichDocument", richDocument: after}];
+    }
     for (const block of before.content || []) {
         if (!afterById.has(block.id)) operations.push({kind: "deleteBlock", blockId: block.id});
     }
@@ -3472,6 +3502,9 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     let releaseWriterLease = null;
     let applyingAuthoringHistory = false;
     let pendingLocalTransition = null;
+    let typeset = null;
+    let countTimer = null;
+    let formatFrame = 0;
     // A locally visible Undo/Redo may be waiting for the batch it reverses to
     // receive its receipt. It is deliberately distinct from an unresolved
     // history RPC: this keeps the writer dirty during the short compensation
@@ -3612,12 +3645,18 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 ++traceSequence).catch(() => {});
         });
     };
+    let restoreInputFocus = false;
     const applyEffectiveReadOnly = () => {
+        if (view?.hasFocus()) restoreInputFocus = true;
         readOnly = requestedReadOnly || !writerLeaseHeld || fenceFrozen || historyMoveInFlight || importBusy;
         if (!view) return;
         view.setProps({editable: () => !readOnly});
+        if (!readOnly && restoreInputFocus) {
+            if (document.activeElement === document.body && view.dom.getClientRects().length) view.focus();
+            restoreInputFocus = false;
+        }
         for (const control of root.querySelectorAll("button, select, input"))
-            control.disabled = readOnly && !control.dataset.ribbonTab;
+            if (!control.closest(".press-controls")) control.disabled = readOnly && !control.dataset.ribbonTab;
         root.classList.toggle("semantic-editor--readonly", readOnly);
         noteEditor?.update();
     };
@@ -4003,6 +4042,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 if (await saveAttempt(targetGeneration, after, selection, saveStartedAt)) {
                     saveFailures = 0;
                     reportSaveState();
+                    typeset?.saved();
                     return true;
                 }
                 saveFailures++;
@@ -4036,6 +4076,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             selection: initialEditorSelection(incomingDocument),
             plugins: view.state.plugins
         }));
+        typeset?.invalidate();
         updateStatus();
         outline.update();
         figureInspector.update();
@@ -4181,6 +4222,14 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     view = new EditorView(surface, {
         state,
         editable: () => !readOnly,
+        decorations(state) {
+            const {doc, selection} = state;
+            if (doc.childCount < 200 || !selection.empty || selection.$head.depth !== 1) return null;
+            return DecorationSet.create(doc, [Decoration.node(selection.$head.before(), selection.$head.after(),
+                {class: "manuscript-active"})]);
+        },
+        handleScrollToSelection: () => typeset?.showing() ?? false,
+        handleKeyDown: (_, event) => typeset?.key(event) ?? false,
         dispatchTransaction(transaction) {
             if (!shouldApplyAuthoringTransaction(transaction, {
                 readOnly,
@@ -4205,32 +4254,38 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 transaction = closeHistory(transaction);
                 transaction.setMeta(authoringHistoryAdapterKey, {boundary: true});
             }
-            const selectionBeforeTransaction = captureStableSelection(view);
-            const inputStartedAt = transaction.docChanged ? performance.now() : null;
+            const selectionBeforeTransaction = transaction.docChanged && !pendingLocalTransition
+                ? captureStableSelection(view) : null;
+            const previousSequence = highestLocalSequence;
+            const wasDirty = isWriterDirty();
+            const inputStartedAt = transaction.docChanged
+                ? transaction.getMeta("inputStartedAt") ?? performance.now() : null;
             const next = view.state.apply(transaction);
             view.updateState(next);
             if (transaction.docChanged && !applyingAuthoringHistory) {
                 changeGeneration++;
                 highestLocalSequence = Math.max(highestLocalSequence, nextSequence);
-                const base = pendingLocalTransition?.base
-                    || domainFromDocument(beforeDocument, manuscriptId, revision);
-                const current = domainFromDocument(next.doc, manuscriptId, revision);
+                // Immutable nodes preserve the start of the group. Only compute
+                // its local inverse if Undo beats the save receipt.
                 pendingLocalTransition = {
-                    base,
-                    forward: authoringOperations(base, current),
-                    inverse: authoringOperations(current, base),
-                    beforeSelection: pendingLocalTransition?.beforeSelection || selectionBeforeTransaction,
-                    afterSelection: captureStableSelection(view)
+                    baseDoc: pendingLocalTransition?.baseDoc || beforeDocument,
+                    beforeSelection: pendingLocalTransition?.beforeSelection || selectionBeforeTransaction
                 };
                 pendingActionLabel = isPaste ? "Paste" : structural ? "Change manuscript structure" : "Edit manuscript";
                 scheduleSave();
-                notifyWriterState();
+                if (!wasDirty || highestLocalSequence !== previousSequence) notifyWriterState();
             }
-            findPanel.update();
-            outline.update();
-            figureInspector.update();
-            updateFormattingControls();
-            updateStatus();
+            typeset?.update();
+            if (!formatFrame) {
+                formatFrame = requestAnimationFrame(() => {
+                    formatFrame = 0;
+                    findPanel.update();
+                    outline.update();
+                    figureInspector.update();
+                    updateFormattingControls();
+                    updateStatus(true);
+                });
+            }
             schedulePersistentCaret();
             if (inputStartedAt !== null)
                 recordVisibleFrame("input-to-visible-frame", inputStartedAt);
@@ -4391,14 +4446,27 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     const figureInspector = buildFigureInspector(view, projectImages);
     editorChrome.append(findPanel.panel, outline.panel, figureInspector.panel);
     figureInspector.update();
-    const updateStatus = () => {
+    let countedDoc = null;
+    let words = 0;
+    let characters = 0;
+    const updateStatus = (deferCounts = false) => {
         noteEditor?.update();
-        const text = editorialText(view.state.doc, manuscriptId, revision);
-        const words = text.trim() ? text.trim().split(/\s+/u).length : 0;
+        if (countedDoc !== view.state.doc) {
+            clearTimeout(countTimer);
+            if (deferCounts) {
+                countTimer = setTimeout(() => updateStatus(), 250);
+            } else {
+                countedDoc = view.state.doc;
+                const text = editorialText(countedDoc, manuscriptId, revision);
+                words = text.trim() ? text.trim().split(/\s+/u).length : 0;
+                characters = text.length;
+            }
+        }
         const saveState = [isWriterDirty() ? "saving" : "saved"];
         if (journalFailure) saveState.push("no local recovery copy");
         if (!writerLeaseHeld) saveState.push("read-only while open in another window");
-        status.textContent = `${words.toLocaleString()} words · ${text.length.toLocaleString()} characters · revision ${revision} · ${saveState.join(" · ")}`;
+        const summary = `${words.toLocaleString()} words · ${characters.toLocaleString()} characters · revision ${revision} · ${saveState.join(" · ")}`;
+        if (status.textContent !== summary) status.textContent = summary;
     };
     reportSaveState = () => {
         notifyWriterState();
@@ -4941,12 +5009,15 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 return false;
             }
             const transition = pendingLocalTransition;
+            const inverse = authoringOperations(
+                domainFromDocument(view.state.doc, manuscriptId, revision),
+                domainFromDocument(transition.baseDoc, manuscriptId, revision));
             const dispatch = saveNow();
             pendingVisibleHistoryMove = true;
             historyMoveInFlight = true;
             applyEffectiveReadOnly();
             applyingAuthoringHistory = true;
-            try { applyAuthoringOperations(view, transition.inverse, imageById, designedPageById); }
+            try { applyAuthoringOperations(view, inverse, imageById, designedPageById); }
             finally { applyingAuthoringHistory = false; }
             const selectionPoint = transition.beforeSelection?.targets?.[0];
             if (selectionPoint?.blockId)
@@ -5201,6 +5272,13 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             return true;
         });
     };
+    if (authoringTarget.typeset) {
+        typeset = createTypesetView({
+            view, editorChrome, surface, domainBlockFromNode, projectId: authoringTarget.projectId,
+            isWriterDirty, saveNow, recordVisibleFrame,
+            context: async () => (await dotNetRef.invokeMethodAsync("OpenTypesetContext", revision)).arrayBuffer()
+        });
+    }
     if (writerLeaseAvailable) onWriterLeaseAcquired();
 
     return {
@@ -5259,6 +5337,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         updateTypography(json) {
             typography = typeof json === "string" ? JSON.parse(json) : json;
             typographyRules.update(typography || {});
+            typeset?.invalidate();
         },
         getAnnotationRange() {
             if (!allowAnnotations) return null;
@@ -5303,6 +5382,9 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         },
         dispose() {
             attachmentDisposed = true;
+            typeset?.dispose();
+            cancelAnimationFrame(formatFrame);
+            clearTimeout(countTimer);
             importCancelled = true;
             if (timer) clearTimeout(timer);
             writerLeaseWait.abort();

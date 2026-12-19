@@ -1,4 +1,5 @@
 // Use only the checked-in synthetic fixtures and a unique scratch job.
+import { compareWorker } from "./compare-worker.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -63,6 +64,26 @@ for (const [name, fixture] of [
         ];
         job.document.styles[0].definition.fontFamilyKey = "project:fixture";
     }
+    // Current protocol, including an ordinary multi-page prose suffix
+    // that must invalidate on change and converge again on reversal.
+    const current = structuredClone(job);
+    current.protocolVersion = 15;
+    if (name === "custom") {
+        current.document = JSON.parse(readFileSync(press + "/fixtures/full-model-v13.json")).document;
+        current.document.styles[0].definition.fontFamilyKey = "project:fixture";
+    }
+    const blocks = current.document.sections[0].chapters[0].blocks;
+    for (let i = 0; i < 18; i++)
+        blocks.push({
+            id: "prose" + i,
+            type: "Paragraph",
+            styleRole: "body",
+            content: [{ type: "Text", text: "This light was once a star. ".repeat(15), marks: [] }],
+        });
+    compareWorker(current, root, (request) => {
+        writeFileSync(root + "/input/request.json", JSON.stringify(request));
+        return run("resolve");
+    });
     writeFileSync(root + "/input/request.json", JSON.stringify(job));
     const original = structuredClone(job);
     const before = run("resolve");

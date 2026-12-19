@@ -166,6 +166,7 @@
     }
 
     private RenderFragment RenderPage(ChapterPreviewPage page) => @<article id="@($"page-{page.PhysicalPage}")" class="chapter-preview-page" data-page-kind="@(page.Kind)" data-page-block-id="@PageBlockId(page)" style="@PageStyle(page)" aria-label="Page @(page.PageLabel ?? page.PhysicalPage.ToString())">
+                <canvas class="chapter-preview-ink" data-press-page="@(page.PhysicalPage - 1)" aria-hidden="true"></canvas>
                 @foreach (var shape in page.Shapes)
                 {
                     <span class="chapter-preview-shape" style="@ShapeStyle(page, shape)"></span>
@@ -214,6 +215,9 @@
     private bool _disposed;
     private ElementReference _root;
     private IJSObjectReference? _selectionModule;
+    private IJSObjectReference? _painter;
+    private long _paintedGeneration = -1;
+    private bool _paintedFacing;
     private IReadOnlyList<ManuscriptAnnotationView> _annotations = [];
     private readonly Dictionary<string, int> _blockOrder = new(StringComparer.Ordinal);
     private long _manuscriptRevision;
@@ -226,6 +230,25 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!_disposed && !_loading && _result?.ScreenContext is { } context
+            && (_paintedGeneration != _loadGeneration || _paintedFacing != FacingPages))
+        {
+            long generation = _paintedGeneration = _loadGeneration;
+            _paintedFacing = FacingPages;
+            try
+            {
+                _selectionModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/read-annotation-selection.js");
+                await StopPaintingAsync();
+                if (_disposed || generation != _loadGeneration) return;
+                using var stream = new DotNetStreamReference(new System.IO.MemoryStream(context, writable: false));
+                _painter = await _selectionModule.InvokeAsync<IJSObjectReference>("paintPages", _root, ProjectId, stream);
+                if (_disposed) await StopPaintingAsync();
+            }
+            catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+            {
+                // The selectable chapter remains readable during a renderer outage.
+            }
+        }
         if (_disposed || _pendingLocation is not { } location || _result is null || _loading)
             return;
         if (_pendingLocationIdentity != CurrentLocationIdentity())
@@ -692,12 +715,26 @@
     private PreviewLocationIdentity CurrentLocationIdentity() =>
         new(ProjectId, ChapterId, ContentTarget);
 
+    private async ValueTask StopPaintingAsync()
+    {
+        var painter = _painter;
+        _painter = null;
+        if (painter is null) return;
+        try
+        {
+            await painter.InvokeVoidAsync("dispose");
+            await painter.DisposeAsync();
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
         _loadCancellation?.Cancel();
         _loadCancellation?.Dispose();
         _loadCancellation = null;
+        await StopPaintingAsync();
         if (_selectionModule is not null)
         {
             try { await _selectionModule.DisposeAsync(); }

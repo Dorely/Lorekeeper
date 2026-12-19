@@ -227,3 +227,61 @@ export function selectRange(root, range) {
     first.scrollIntoView({block: "center", behavior: "smooth"});
     return true;
 }
+
+// The native trace supplies selectable text and accessible links. Paint the
+// exact same request in the shared worker, retaining only nearby bitmaps.
+export async function paintPages(root, projectId, stream) {
+    let context = await stream.arrayBuffer();
+    const worker = new Worker("/js/press-layout-worker.js", {type: "module"});
+    const nearby = new Set();
+    const painted = new Set();
+    let pending = null;
+    const clear = canvas => {
+        canvas.parentElement?.classList.remove("press-painted");
+        canvas.width = canvas.height = 0;
+        painted.delete(canvas);
+    };
+    function request() {
+        if (pending) return;
+        const canvas = [...nearby].find(item => !painted.has(item));
+        if (!canvas) return;
+        pending = canvas;
+        const command = {page: Number(canvas.dataset.pressPage)};
+        worker.postMessage({projectId, context, command}, context ? [context] : []);
+        context = null;
+    }
+    const observer = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+            const canvas = target.querySelector("canvas[data-press-page]");
+            if (!canvas) continue;
+            if (isIntersecting) nearby.add(canvas);
+            else if (nearby.delete(canvas)) clear(canvas);
+        }
+        request();
+    }, {root: root.querySelector(".chapter-preview-scroll"), rootMargin: "50% 0px"});
+    function dispose() {
+        worker.terminate();
+        observer.disconnect();
+        for (const canvas of painted) clear(canvas);
+        nearby.clear();
+    }
+    worker.onerror = dispose;
+    worker.onmessage = ({data}) => {
+        if (data.error) return dispose();
+        const canvas = pending;
+        pending = null;
+        if (nearby.has(canvas) && canvas.isConnected) {
+            painted.add(canvas);
+            if (Number(canvas.dataset.pressPage) === data.number) {
+                canvas.width = data.bitmap.width;
+                canvas.height = data.bitmap.height;
+                canvas.getContext("bitmaprenderer").transferFromImageBitmap(data.bitmap);
+                canvas.parentElement.classList.add("press-painted");
+            }
+        }
+        data.bitmap.close();
+        request();
+    };
+    root.querySelectorAll("canvas[data-press-page]").forEach(canvas => observer.observe(canvas.parentElement));
+    return {dispose};
+}

@@ -1,7 +1,7 @@
 # Press interactive study
 
-This is a disposable local editor and a whole-book proof viewer. They share
-[draw.mjs](draw.mjs). The study never opens a Lorekeeper project. It keeps
+This is a disposable local editor and a whole-book proof viewer. Both use
+[the shared canvas renderer](../../Lorekeeper/wwwroot/js/press-draw.js). The study never opens a Lorekeeper project. It keeps
 edits only in the tab. Use synthetic text. Reloading discards it. There is no
 storage, save acknowledgement or recovery path here.
 
@@ -15,6 +15,7 @@ ProseMirror and esbuild packages. Install them before starting the server.
 npm ci --prefix tools/semantic-editor
 Push-Location Lorekeeper.Press
 cargo build --locked
+cargo rustc --locked --lib --release --target wasm32-unknown-unknown --crate-type cdylib
 Pop-Location
 Set-Location tools/typesetting
 cargo build --locked --release
@@ -32,7 +33,10 @@ against fresh composition. The preparation script writes scratch jobs,
 snapshots and PDFs for three repository fixtures and two edits under ignored
 `dist/`. It checks that the note and figure move and that recomposing the
 original job returns the original result.
-Both commands use only synthetic data.
+[Worker conformance](compare-worker.mjs) compares the app adapter against
+fresh native composition before, during and after a paragraph edit. The
+comparison includes all resolved chapter page data, outlines and image
+matrices. Both commands use only synthetic data.
 
 With authorization for manual checks, run `node serve.mjs`. Open
 [the study](http://127.0.0.1:47631/) on the same computer. Stop with Ctrl+C

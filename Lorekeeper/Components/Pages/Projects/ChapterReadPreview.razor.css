@@ -12,3 +12,21 @@
 .chapter-preview-line,.chapter-preview-image-frame,.chapter-preview-image,.chapter-preview-shape { position: absolute; transform-origin: center; }.chapter-preview-line { white-space: pre; line-height: 1; text-decoration: none; }.chapter-preview-line-artifact { user-select: none; pointer-events: none; }.chapter-preview-image-frame { display: block; overflow: hidden; }.chapter-preview-image { display: block; max-width: none; }.chapter-preview-page footer { position: absolute; bottom: 1.8%; inset-inline: 0; text-align: center; font: 1.25cqw "Lorekeeper Preview Serif", serif; color: #586071; }
 .chapter-preview-review-highlight { border-radius: .08em; background: var(--lk-review-highlight-bg); box-shadow: inset 0 -.08em 0 var(--lk-review-highlight-edge); cursor: pointer; }
 @media (max-width: 800px) { .chapter-preview-preset { margin-left: 0; }.chapter-preview-scroll.single .chapter-preview-page { width: var(--page-full-width); } }
+
+/* Preserve native selection, links, alt text and review marks over the Press bitmap. */
+.chapter-preview-ink { display: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.chapter-preview-page.press-painted .chapter-preview-ink { display: block; }
+.chapter-preview-page.press-painted .chapter-preview-line,
+.chapter-preview-page.press-painted .chapter-preview-line ::deep * {
+    color: transparent !important;
+    text-decoration-color: transparent !important;
+}
+.chapter-preview-page.press-painted .chapter-preview-line::selection,
+.chapter-preview-page.press-painted .chapter-preview-line ::deep *::selection {
+    background: rgb(56 133 230 / 35%);
+    color: transparent;
+}
+.chapter-preview-page.press-painted :is(.chapter-preview-shape, .chapter-preview-image-frame, footer) {
+    opacity: 0 !important;
+    pointer-events: none;
+}

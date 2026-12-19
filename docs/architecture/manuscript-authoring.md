@@ -312,9 +312,9 @@ the target element still exists, and asynchronous component work rechecks
 disposal so navigation cannot turn stale element references into circuit-ending
 errors.
 
-For an explicitly authorized local M0.3 baseline only, the editor bridge may
+For explicitly authorized local measurements, the editor bridge may
 emit a timestamp-only diagnostic event after the next visible frame for accepted
-input, save acknowledgment, Undo/Redo completion, and editor attachment after
+input, Typeset page replacement, save acknowledgment, Undo/Redo completion, and editor attachment after
 chapter navigation. The bridge sends a fixed metric name, numeric duration, and
 sequence to the host trace writer; it never sends manuscript text, document IDs,
 selection content, credentials, or provider data. The path is absent unless the
@@ -333,6 +333,24 @@ placements of the same shared page. Cancelling does not change the manuscript.
 Library management reconciles the current chapter and refreshes preview/context
 consumers through the existing services and project mutation fence.
 
+Within Edit, Manuscript and Typeset share one ProseMirror document, selection,
+history and journal. The view choice is local to the mounted chapter.
+[Typeset](../../tools/semantic-editor/src/typeset.js) keeps the native multiline
+input and paints the active page from Press. It maps source ranges and glyph
+clusters to text positions. Generated content has no editable stops. Use
+Manuscript for tables, atoms, captions and other structured edits. During
+composition the native input is visible. The transient typing line is local
+feedback. Its measurements have no effect on pagination. If preparation
+fails, Manuscript stays available. No screen result can save or export text.
+
+The client coalesces ordinary edits in immutable document nodes. It derives
+the local inverse on early Undo and the durable operations when saving.
+A batch inserting multiple blocks uses one ordered rich replacement guarded
+by the base document fingerprint. Applying several adjacent inserts after
+the same base anchor would reverse the appended paragraphs. Word counts
+refresh on pause. Writer state still reports the first dirty transition,
+sequence changes, recovery and acknowledgments.
+
 Editor has Edit, Read, Pages, and Review modes. A chapter containing only
 Designed Pages initially opens Pages; after the user chooses, per-project
 browser-local preferences restore its mode. Read flushes edits and asks the
@@ -341,7 +359,9 @@ Core/release presentation. It is a private selected-chapter trace, not a full
 publication render. Read annotation ranges map rendered text back to stable
 semantic blocks through the versioned browser-preview trace; visual artifact
 lines remain present but are excluded from author selection and annotation
-mapping.
+mapping. The browser worker paints visible sheets using the same captured
+chapter request. The selectable HTML layer remains available for links,
+review marks, accessibility and fallback when painting is unavailable.
 
 Direct chapter selection carries the currently visible mode into the selected
 chapter: Review remains Review, Read remains Read, Edit opens Pages only for a
