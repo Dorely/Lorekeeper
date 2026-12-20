@@ -74,7 +74,7 @@ else
                              CurrentChapterId="_activeChapterId"
                              CurrentDesignedPageId="@(_mode == EditorMode.Pages ? _openPageId : null)"
                              ContentTarget="_contentTarget"
-                             ContextRefreshSignal="_contextRefreshSignal"
+                             ContextRefreshSignal="_chatRefreshSignal"
                              ReviewRefreshSignal="_reviewRefreshSignal"
                              OnAiTurnStarting="OnAiTurnStartingAsync"
                              OnAiTurnCompleted="OnAiTurnCompletedAsync"
@@ -1004,11 +1004,14 @@ else
                     <div id="context-feed-panel-content"
                          class="@PanelContentClass(_contextFeedOpen)"
                          aria-hidden="@AriaHidden(!_contextFeedOpen)">
-                        <ContextFeedPanel @ref="_contextPanel"
-                                          Project="Project"
-                                          CurrentChapter="_current"
-                                          ContentTarget="_contentTarget"
-                                          OnContextChanged="OnContextChangedAsync" />
+                        @if (_contextFeedOpen)
+                        {
+                            <ContextFeedPanel @ref="_contextPanel"
+                                              Project="Project"
+                                              CurrentChapter="_current"
+                                              ContentTarget="_contentTarget"
+                                              OnContextChanged="OnContextChangedAsync" />
+                        }
                     </div>
                 </section>
 
@@ -1035,7 +1038,8 @@ else
                          aria-hidden="@AriaHidden(!_recommendedContextOpen)">
                         <RecommendedContextPanel ProjectId="Project.Id"
                                                  ChapterId="_activeChapterId"
-                                                 RefreshSignal="_contextRefreshSignal"
+                                                 IsOpen="_recommendedContextOpen"
+                                                 RefreshSignal="_searchRefreshSignal"
                                                  OnChanged="OnContextChangedAsync" />
                     </div>
                 </section>
@@ -1176,7 +1180,8 @@ else
     private EditorContestLockState _projectContestLock = EditorContestLockState.Unlocked;
     private ContextFeedPanel? _contextPanel;
     private ContextItem? _projectGuidanceItem;
-    private int _contextRefreshSignal;
+    private int _chatRefreshSignal;
+    private int _searchRefreshSignal;
     private bool _contextResetBusy;
     private string? _contextResetError;
     private int _reviewRefreshSignal;
@@ -1975,7 +1980,7 @@ else
                     _lastSavedAt = DateTime.Now;
                 }
             }
-            await RefreshContextSurfacesAsync();
+            await RefreshContextSurfacesAsync(manuscriptSaved: true);
             if (Project is { } project)
                 HistoryEvents.PublishReviewStateChanged(project.Id);
         }
@@ -2349,6 +2354,7 @@ else
     private async Task ToggleChatPane()
     {
         _chatPaneCollapsed = !_chatPaneCollapsed;
+        if (!EffectiveChatPaneCollapsed) _chatRefreshSignal++;
         await RememberPaneCollapsedAsync("chat", _chatPaneCollapsed);
     }
 
@@ -5328,10 +5334,13 @@ else
         }
     }
 
-    private async Task RefreshContextSurfacesAsync()
+    private async Task RefreshContextSurfacesAsync(bool manuscriptSaved = false)
     {
-        _contextRefreshSignal++;
-        if (_contextPanel is not null)
+        // Saved text affects the live prompt. Leave discovery at the author's
+        // last search until they ask again or the context itself changes.
+        if (!manuscriptSaved) _searchRefreshSignal++;
+        if (!manuscriptSaved || !EffectiveChatPaneCollapsed) _chatRefreshSignal++;
+        if (!EffectiveRightPaneCollapsed && _contextFeedOpen && _contextPanel is not null)
         {
             try
             {

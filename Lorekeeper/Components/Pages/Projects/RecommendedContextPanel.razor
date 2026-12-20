@@ -4,11 +4,16 @@
 @inject IEditorContextService EditorContext
 
 <div class="recommended-context">
-    <input type="search"
-           class="form-control form-control-sm recommended-search"
-           placeholder="Search context..."
-           value="@_query"
-           @oninput="OnSearchInput" />
+    <form class="input-group input-group-sm recommended-search" @onsubmit="Refresh" @onsubmit:preventDefault>
+        <input type="search"
+               class="form-control"
+               aria-label="Search context"
+               placeholder="Search context..."
+               value="@_query"
+               @oninput="OnSearchInput" />
+        <button type="submit" class="btn btn-outline-secondary"
+                disabled="@(ChapterId is null)" aria-label="Refresh search results">Refresh</button>
+    </form>
 
     @if (ChapterId is null)
     {
@@ -76,6 +81,7 @@
 @code {
     [Parameter, EditorRequired] public Guid ProjectId { get; set; }
     [Parameter] public Guid? ChapterId { get; set; }
+    [Parameter] public bool IsOpen { get; set; }
     [Parameter] public int RefreshSignal { get; set; }
     [Parameter] public EventCallback OnChanged { get; set; }
 
@@ -85,7 +91,8 @@
     private bool _loading;
     private Guid _lastProjectId;
     private Guid? _lastChapterId;
-    private int _lastRefreshSignal = -1;
+    private int _lastRefreshSignal;
+    private bool _wasOpen;
     private CancellationTokenSource? _reloadCts;
     private int _reloadVersion;
     private bool _disposed;
@@ -94,30 +101,31 @@
 
     protected override void OnParametersSet()
     {
-        if (ProjectId != _lastProjectId || ChapterId != _lastChapterId || RefreshSignal != _lastRefreshSignal)
-        {
-            _lastProjectId = ProjectId;
-            _lastChapterId = ChapterId;
-            _lastRefreshSignal = RefreshSignal;
-            StartReload();
-        }
+        var changedChapter = ProjectId != _lastProjectId || ChapterId != _lastChapterId;
+        if (!changedChapter && IsOpen == _wasOpen && RefreshSignal == _lastRefreshSignal) return;
+
+        _lastProjectId = ProjectId;
+        _lastChapterId = ChapterId;
+        _lastRefreshSignal = RefreshSignal;
+        _wasOpen = IsOpen;
+        if (changedChapter) CloseDetail();
+        StartReload();
     }
 
     private void OnSearchInput(ChangeEventArgs args)
     {
         _query = args.Value?.ToString() ?? string.Empty;
-        StartReload();
+        StartReload(debounce: true);
     }
 
-    private void StartReload()
+    private void Refresh() => StartReload();
+
+    private void StartReload(bool debounce = false)
     {
         if (_disposed) return;
 
-        _reloadCts?.Cancel();
-        _reloadCts?.Dispose();
-        _reloadCts = null;
-
-        if (ChapterId is null)
+        CancelReload();
+        if (!IsOpen || ChapterId is null)
         {
             _items = [];
             _loading = false;
@@ -132,10 +140,9 @@
         var chapterId = ChapterId.Value;
         var query = _query;
         var version = ++_reloadVersion;
-        var cts = new CancellationTokenSource();
-        _reloadCts = cts;
-
-        _ = Task.Run(() => LoadRecommendationsAsync(projectId, chapterId, query, version, cts.Token));
+        _reloadCts = new CancellationTokenSource();
+        var token = _reloadCts.Token;
+        _ = Task.Run(() => LoadRecommendationsAsync(projectId, chapterId, query, version, debounce, token), token);
     }
 
     private async Task LoadRecommendationsAsync(
@@ -143,10 +150,12 @@
         Guid chapterId,
         string query,
         int version,
+        bool debounce,
         CancellationToken cancellationToken)
     {
         try
         {
+            if (debounce) await Task.Delay(250, cancellationToken);
             using var scope = ScopeFactory.CreateScope();
             var recommendations = scope.ServiceProvider.GetRequiredService<IContextRecommendationService>();
             var items = (await recommendations.ListAsync(projectId, chapterId, query, cancellationToken)).ToList();

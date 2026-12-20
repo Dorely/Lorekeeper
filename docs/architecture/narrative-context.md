@@ -109,6 +109,15 @@ lexical and vector projections current. A change to any retrievable model or
 stored text must be traced through both index paths; updating only vectors or
 only FTS leaves inconsistent assistant behavior.
 
+The Editor's Search panel runs `IContextRecommendationService` on open,
+chapter or context changes, a query change after a short pause, or an
+explicit Refresh. Enter submits the current query immediately. Empty queries
+request chapter suggestions. Closing the panel cancels outstanding work.
+Ordinary manuscript saves keep those results in place and do not request
+another query embedding. They still update the visible Assistant Memory
+and Chat previews. Reopening a collapsed preview reads current context.
+Search results have no authority over saving, indexing or send-time context.
+
 Assistant-facing project search is discovery, not a complete-source read. The
 shared prompt discipline asks each call to represent one source-content facet
 with 2–6 high-signal terms, putting rare canonical names, aliases, exact

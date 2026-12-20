@@ -223,6 +223,9 @@ technical map.
 - Each chapter's Assistant Memory can be reset from its panel header, clearing
   manual additions and exclusions so the current default context is rebuilt,
   including default-on Writing Samples.
+- Editor keeps **Search** results in place while you write and save. Change the
+  query, press Enter in the field, or choose **Refresh** to search again.
+  With the field empty, Refresh updates suggestions for the saved chapter.
 - Long-running interactive chat turns protect the active model context at 90% of its
   input limit by tombstoning completed tool results oldest-first down to 70%, so later
   rounds keep reusing the provider's prompt cache, while preserving the full audit
