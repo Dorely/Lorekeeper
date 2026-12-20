@@ -34,7 +34,8 @@ snapshots and PDFs for three repository fixtures and two edits under ignored
 `dist/`. It checks that the note and figure move and that recomposing the
 original job returns the original result.
 [Worker conformance](compare-worker.mjs) compares the app adapter against
-fresh native composition before, during and after a paragraph edit. The
+fresh native composition for leading blanks, initial text in an empty chapter,
+mark changes, wrapping, paragraph sizing and undoing edits. The
 comparison includes all resolved chapter page data, outlines and image
 matrices. Both commands use only synthetic data.
 

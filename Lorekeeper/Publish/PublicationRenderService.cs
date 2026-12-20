@@ -1816,6 +1816,9 @@ public sealed class PublicationRenderProcessor(
                 usedFontKeys.Add(key!);
             }
         }
+        // Generic families use the compositor's embedded faces. Only
+        // explicit bundled and project families have files to stage.
+        usedFontKeys.RemoveWhere(ManuscriptStyleService.IsGenericFontKey);
         var fontDocuments = document.Fonts
             .Where(font => usedFontKeys.Contains(font.FamilyKey))
             .ToList();

@@ -1,10 +1,14 @@
 //! One book per dedicated Web Worker. No filesystem, publication or inspection.
 use super::{
-    FlowPages, LayoutLine, LayoutSemanticRole, LayoutTolerance, PageKind, RenderRequest, hex_hash,
-    paginate_with_cancellation,
+    FlowPages, LayoutLine, LayoutTolerance, RenderRequest, hex_hash, paginate_with_cancellation,
 };
-use press_engine::{font, model::LayoutPage, resolved, screen};
-use serde::Deserialize;
+use press_engine::{
+    flow::{BlockStyle, place_measured_paragraph},
+    font,
+    model::{LayoutPage, PageGeometry},
+    resolved, screen,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap};
 
@@ -35,9 +39,13 @@ pub extern "C" fn execute() -> *const u8 {
     BUFFER.with_borrow_mut(|bytes| {
         let reply = serde_json::from_slice(bytes)
             .map_err(|_| "Press could not read this edition.".to_owned())
-            .and_then(process)
-            .unwrap_or_else(|error| json!({"error":error}));
-        *bytes = serde_json::to_vec(&reply).unwrap();
+            .and_then(process);
+        bytes.clear();
+        match reply {
+            Ok(sheet) => serde_json::to_writer(&mut *bytes, &sheet),
+            Err(error) => serde_json::to_writer(&mut *bytes, &json!({"error":error})),
+        }
+        .expect("writing to memory");
         bytes.as_ptr()
     })
 }
@@ -52,6 +60,7 @@ pub extern "C" fn length() -> usize {
 struct Command {
     request: Option<RenderRequest>,
     chapter_id: Option<String>,
+    empty_block_id: Option<String>,
     // A single contiguous change in the active chapter, already projected
     // into the same block vocabulary as the original job.
     change: Option<Change>,
@@ -74,7 +83,20 @@ struct Book {
     last: usize,
 }
 
-fn process(cmd: Command) -> Result<Value, String> {
+// Serialize the page directly, without building a JSON tree for every
+// coordinate of every glyph on every keystroke.
+#[derive(Serialize)]
+struct Sheet {
+    page: resolved::Page,
+    paths: BTreeMap<String, String>,
+    matrices: Vec<[f32; 6]>,
+    number: usize,
+    first: usize,
+    last: usize,
+    count: usize,
+}
+
+fn process(cmd: Command) -> Result<Sheet, String> {
     BOOK.with_borrow_mut(|slot| {
         let loading = cmd.request.is_some();
         if let Some(request) = cmd.request {
@@ -108,24 +130,42 @@ fn process(cmd: Command) -> Result<Value, String> {
             .as_mut()
             .ok_or("Reopen Typeset to load this chapter.")?;
         if loading || cmd.change.is_some() {
-            let chapter = book.request.document["sections"]
+            let (chapter_index, chapter) = book.request.document["sections"]
                 .as_array_mut()
                 .ok_or("Missing book sections.")?
                 .iter_mut()
                 .filter_map(|section| section["chapters"].as_array_mut())
                 .flatten()
-                .find(|c| c["id"] == book.chapter_id)
+                .enumerate()
+                .find(|(_, c)| c["id"] == book.chapter_id)
                 .ok_or("This chapter is outside the current book.")?;
             let blocks = chapter["blocks"]
                 .as_array_mut()
                 .ok_or("Missing chapter text.")?;
+            // An untouched empty manuscript has no block on disk. Its editor
+            // already has one paragraph. Project it only into this session.
+            if loading
+                && blocks.is_empty()
+                && let Some(id) = cmd.empty_block_id
+            {
+                blocks.push(json!({"id":id,"type":"Paragraph","styleRole":"body","content":[]}));
+            }
             if let Some(edit) = cmd.change {
                 let end = edit
                     .start
                     .checked_add(edit.remove)
                     .filter(|end| *end <= blocks.len())
                     .ok_or("Chapter changed. Reopen Typeset.")?;
+                let single = edit.remove == 1
+                    && edit.blocks.len() == 1
+                    && blocks[edit.start]["id"] == edit.blocks[0]["id"];
                 blocks.splice(edit.start..end, edit.blocks);
+                if single && let Some(page) = cmd.page {
+                    let changed = blocks[edit.start].clone();
+                    if book.update_paragraph(chapter_index + 1, page, changed) {
+                        return book.view(Some(page), cmd.focus);
+                    }
+                }
             }
             PROSE.with_borrow_mut(|cache| {
                 for entry in cache.values_mut() {
@@ -186,7 +226,96 @@ fn process(cmd: Command) -> Result<Value, String> {
 }
 
 impl Book {
-    fn view(&self, page: Option<usize>, focus: Option<(String, usize)>) -> Result<Value, String> {
+    // Reuse the page only when a whole, measured paragraph still occupies
+    // exactly the same vertical slots. Rewrap with the real compositor.
+    // Every other edit, including a changed line count, goes through the book.
+    fn update_paragraph(&mut self, chapter: usize, index: usize, block: Value) -> bool {
+        let Some(page) = self.pages.get_mut(index) else {
+            return false;
+        };
+        if !(self.first..=self.last).contains(&index)
+            || !page.images.is_empty()
+            || !page.shapes.is_empty()
+            || block["type"] != "Paragraph"
+            || block["styleRole"] != "body"
+            || !super::is_prose(&block)
+        {
+            return false;
+        }
+        PROSE.with_borrow_mut(|cache| {
+            let Some(id) = block["id"].as_str() else {
+                return false;
+            };
+            let Some(entry) = cache.get_mut(&(chapter, id.to_owned())) else {
+                return false;
+            };
+            if ["type", "styleRole", "language", "paragraphPresentation"]
+                .iter()
+                .any(|&key| entry.block[key] != block[key])
+            {
+                return false;
+            }
+            let Some(start) = page
+                .lines
+                .iter()
+                .position(|l| l.semantic_id.as_deref() == Some(id))
+            else {
+                return false;
+            };
+            let Some(current) = page.lines.get_mut(start..start + entry.lines.len()) else {
+                return false;
+            };
+            if current
+                .iter()
+                .any(|line| line.semantic_id.as_deref() != Some(id))
+            {
+                return false;
+            }
+            let document = &self.request.document;
+            let trim = &self.request.trim;
+            let Some(_sheet) = super::typography::enter(document, trim) else {
+                return false;
+            };
+            let style = super::block_style(document, &block, trim);
+            let text = super::display_block_text(&block);
+            let runs = super::display_block_runs(document, &block, &style, &text);
+            let mut measured = FlowPages::default();
+            super::append_styled_runs_with_gap(
+                &mut measured,
+                &text,
+                &runs,
+                trim,
+                &style,
+                block["language"].as_str(),
+                0.,
+            );
+            // A wrap can force repagination. Let it reuse the new lines.
+            entry.block = block;
+            entry.lines = measured
+                .pages
+                .into_iter()
+                .flat_map(|page| page.lines)
+                .collect();
+            if entry.lines.len() != current.len()
+                || entry.lines.iter().zip(current.iter()).any(|(new, old)| {
+                    new.size != old.size || new.baseline_offset_points != old.baseline_offset_points
+                })
+            {
+                return false;
+            }
+            for (line, new) in current.iter_mut().zip(&entry.lines) {
+                line.text.clone_from(&new.text);
+                line.runs.clone_from(&new.runs);
+                line.x = new.x;
+                line.word_spacing = new.word_spacing;
+                line.source_start_utf16 = new.source_start_utf16;
+                line.source_end_utf16 = new.source_end_utf16;
+            }
+            true
+        })
+    }
+
+    fn view(&self, page: Option<usize>, focus: Option<(String, usize)>) -> Result<Sheet, String> {
         let mut index = page
             .unwrap_or(self.first)
             .clamp(self.first, self.last.max(self.first));
@@ -233,34 +362,28 @@ impl Book {
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(
-            json!({"page":page,"paths":screen::paths([&page])?,"matrices":matrices,
-            "number":index,"first":self.first,"last":self.last,"count":self.pages.len()}),
-        )
+        Ok(Sheet {
+            paths: screen::paths([&page])?,
+            page,
+            matrices,
+            number: index,
+            first: self.first,
+            last: self.last,
+            count: self.pages.len(),
+        })
     }
 }
 
-// The worker owns one immutable edition, font scope and set of styles. Reuse
-// only the unnumbered output of the ordinary prose flow operation, before
-// semantic ordering, running matter, contents and page labels are assigned.
-// Restoring via FlowPages::push allocates fresh flow IDs on shifted pages.
+// One worker owns an immutable stylesheet, font scope and trim. Cache just
+// the measured lines, before semantic ordering, footnotes, headers and labels.
+// A vertical shift can then repaginate without reshaping subsequent text.
 thread_local! {
-    static PROSE: RefCell<BTreeMap<(usize, String), Placement>> = const { RefCell::new(BTreeMap::new()) };
+    static PROSE: RefCell<BTreeMap<(usize, String), Measurement>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-#[derive(PartialEq)]
-struct FlowState {
-    previous: Option<(f32, f32)>,
-    has_content: bool,
-    gap: f32,
-}
-
-struct Placement {
+struct Measurement {
     block: Value,
-    state: FlowState,
-    first: usize,
     lines: Vec<LayoutLine>,
-    added: Vec<LayoutPage>,
     used: bool,
 }
 
@@ -268,61 +391,41 @@ pub(super) fn place_prose(
     pages: &mut FlowPages,
     chapter: usize,
     block: &Value,
+    trim: &PageGeometry,
+    style: &BlockStyle,
     gap: f32,
     place: impl FnOnce(&mut FlowPages) -> usize,
 ) -> usize {
-    let Some(page) = pages.last() else {
-        return place(pages);
-    };
-    // Wrapped art and note plans change the measure or available height.
-    // Leave them entirely to the full compositor.
-    if page.kind != PageKind::Body
-        || !page.images.is_empty()
-        || !pages.plan.heights.is_empty()
-        || !pages.plan.earliest_references.is_empty()
-        || page.footnote_height != 0.0
-        || block["type"] != "Paragraph"
-        || !block["content"]
-            .as_array()
-            .is_some_and(|items| items.iter().all(|i| i["type"] == "Text"))
-        || page
-            .lines
-            .iter()
-            .any(|line| line.semantic_role == LayoutSemanticRole::Caption)
-    {
-        return place(pages);
-    }
     let Some(id) = block["id"].as_str() else {
         return place(pages);
     };
-    // Same inputs read by next_flow_baseline_with_gap and remaining_line_capacity.
-    let state = FlowState {
-        previous: page.lines.last().map(|line| (line.y, line.size)),
-        has_content: page.lines.iter().any(|line| !line.artifact),
-        gap,
-    };
-    let count = pages.len();
-    let lines = page.lines.len();
-    let key = (chapter, id.to_owned());
+    // An image can change the wrap measure for just some lines of this
+    // paragraph. Numbered atoms can also acquire new content from the book.
+    if pages.last().is_some_and(|page| !page.images.is_empty()) || !super::is_prose(block) {
+        return place(pages);
+    }
     PROSE.with_borrow_mut(|cache| {
+        let key = (chapter, id.to_owned());
         if let Some(entry) = cache.get_mut(&key)
-            && entry.state == state
             && entry.block == *block
         {
             entry.used = true;
-            pages[count - 1].lines.extend_from_slice(&entry.lines);
-            pages.extend(entry.added.iter().cloned());
-            return count + entry.first;
+            return place_measured_paragraph(pages, trim, style, gap, &entry.lines);
         }
+        let count = pages.len();
+        let old_lines = pages.last().map_or(0, |page| page.lines.len());
         let first = place(pages);
+        let lines = pages[count.saturating_sub(1)..]
+            .iter()
+            .flat_map(|page| &page.lines)
+            .skip(old_lines)
+            .cloned()
+            .collect();
         cache.insert(
             key,
-            Placement {
+            Measurement {
                 block: block.clone(),
-                state,
-                first: first - count,
-                lines: pages[count - 1].lines[lines..].to_vec(),
-                added: pages[count..].to_vec(),
+                lines,
                 used: true,
             },
         );

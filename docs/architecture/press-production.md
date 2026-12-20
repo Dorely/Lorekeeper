@@ -64,15 +64,21 @@ freezes the writer. Each worker processes one change at a time. The client
 drops stale responses and coalesces further changes against the last sent
 document. Ordinary text and marks can replace a contiguous block range.
 Changes involving numbering, citations, notes or artwork refresh from the
-saved document. Reopening Typeset recaptures other chapters and settings.
+saved document. Generic serif, sans and mono selections use embedded
+faces. A newly requested font outside the captured set requires another
+saved book with the matching face data. Reopening Typeset recaptures other
+chapters and settings.
 
 The [interactive adapter](../../Lorekeeper.Press/src/renderer/interactive.rs)
 revisits the whole book, including earlier contents and running matter.
-Within one font and style context it can replay unnumbered paragraph lines
-when the exact block and incoming baseline, gap and available region match.
-It reruns placement on a changed measure, for wrapped images and during
-footnote planning. Page IDs, order, labels and destinations are assigned
-again. The worker cannot publish files. Export still requires a fresh,
+Within one font and style context it can reuse the measured lines of an
+unchanged text block while reevaluating vertical gaps, note reservations,
+widows and orphans. Wrapped images require fresh measurement. A single
+ordinary body paragraph contained on the active page can retain its line
+positions when its presentation, line count, heights and baseline offsets
+are unchanged. The compositor still rewraps that paragraph. Other changes
+repeat book placement, including page order, labels and destinations.
+The worker cannot publish files. Export still requires a fresh,
 fenced native render. Closing the view drops the worker and all reuse state.
 No project format change or rollback conversion is needed.
 

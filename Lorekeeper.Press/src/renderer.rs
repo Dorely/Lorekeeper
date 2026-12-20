@@ -842,8 +842,38 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
             .iter()
             .map(|a| (&a.id, &a.sha256))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let output = serde_json::json!({"schema":"resolved-book-v1","paths":paths,"imageMatrices":art,"assets":assets,"key":hex_hash(&key.finalize()),"faces":faces,
-            "pages":book,"covers":covers,"front":front,"bleed":bleed,"pageMap":layout.page_map});
+        // Use the same f32 wire representation as the browser compositor.
+        // Building a dynamic JSON value here widens every coordinate to f64.
+        use press_engine::resolved::Page;
+        use std::collections::BTreeMap;
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ResolvedBook<'a> {
+            schema: &'static str,
+            key: String,
+            faces: BTreeMap<FontFace, String>,
+            paths: BTreeMap<String, String>,
+            assets: BTreeMap<&'a String, &'a String>,
+            pages: Vec<Page>,
+            covers: Vec<Page>,
+            front: Vec<Page>,
+            bleed: f32,
+            image_matrices: Vec<Vec<[f32; 6]>>,
+            page_map: Vec<PageMapEntry>,
+        }
+        let output = ResolvedBook {
+            schema: "resolved-book-v1",
+            key: hex_hash(&key.finalize()),
+            faces,
+            paths,
+            assets,
+            pages: book,
+            covers,
+            front,
+            bleed,
+            image_matrices: art,
+            page_map: layout.page_map,
+        };
         serde_json::to_writer(std::io::stdout().lock(), &output)
             .map_err(|e| io_failure(e.into()))?;
         return Ok(());
@@ -2701,19 +2731,27 @@ fn paginate_once(
                     "Chapter",
                 );
                 chapter_entries.push((chapter_title.clone(), chapter_start));
-                let mut blocks = chapter
+                let source = chapter
                     .get("blocks")
                     .and_then(Value::as_array)
-                    .cloned()
+                    .map(Vec::as_slice)
                     .unwrap_or_default();
-                let (mut numbered_notes, numbered_pages) =
-                    prepare_numbered_notes(&mut blocks, chapter, request.protocol_version)
+                let mut blocks = std::borrow::Cow::Borrowed(source);
+                // Plain text needs no mutable copy for assigning note numbers.
+                // Unknowns and nested content still pass through reference validation.
+                let plain = chapter["notes"].as_array().is_none_or(Vec::is_empty)
+                    && source.iter().all(is_prose);
+                let (mut numbered_notes, numbered_pages) = if plain {
+                    (Vec::new(), HashMap::new())
+                } else {
+                    prepare_numbered_notes(blocks.to_mut(), chapter, request.protocol_version)
                         .map_err(|diagnostic| {
                             Box::new(RenderResponse::failed(
                                 "rejected",
                                 diagnostic.with_source("chapter", string(chapter, "id")),
                             ))
-                        })?;
+                        })?
+                };
                 let include_chapter_heading = chapter
                     .get("includeHeading")
                     .and_then(Value::as_bool)
@@ -2750,15 +2788,17 @@ fn paginate_once(
                 }
                 let mut active_list_id: Option<String> = None;
                 let mut previous_space_after: f32 = 0.0;
-                for block in blocks.drain(..) {
+                for block in blocks.iter() {
                     check_layout_cancellation(job_root)?;
                     semantic_order += 1;
-                    let semantic_snapshot = pages
-                        .iter()
-                        .map(|page| (page.lines.len(), page.images.len()))
-                        .collect::<Vec<_>>();
-                    let block_id = string(&block, "id");
-                    let block_type = string(&block, "type");
+                    // A flowing block can only append to the current leaf
+                    // and new leaves. Avoid rescanning the book for every block.
+                    let tail = pages.len().saturating_sub(1);
+                    let semantic_snapshot = [pages
+                        .last()
+                        .map_or((0, 0), |page| (page.lines.len(), page.images.len()))];
+                    let block_id = string(block, "id");
+                    let block_type = string(block, "type");
                     let semantic_id = if block_id.is_empty() {
                         format!("chapter-{chapter_ordinal}-block-{semantic_order}")
                     } else {
@@ -2774,8 +2814,8 @@ fn paginate_once(
                         active_list_id = None;
                         None
                     };
-                    let text = display_block_text(&block);
-                    if block_has_marks(&block) {
+                    let text = display_block_text(block);
+                    if block_has_marks(block) {
                         features.insert("inline-marks".to_owned());
                     }
                     if block_type.eq_ignore_ascii_case("Figure") {
@@ -2789,10 +2829,10 @@ fn paginate_once(
                         block_type.to_ascii_lowercase()
                     ));
                     if block_type.eq_ignore_ascii_case("DesignedPage") {
-                        let composition_id = designed_page_id(&block, request.protocol_version);
+                        let composition_id = designed_page_id(block, request.protocol_version);
                         let composition = numbered_pages.get(&block_id).or_else(|| find_designed_page(
                             chapter,
-                            &block,
+                            block,
                             &composition_id,
                             request.protocol_version,
                         ))
@@ -2828,7 +2868,7 @@ fn paginate_once(
                         let first_page = pages.len() + 1;
                         pages.extend(rendered);
                         assign_semantic_order_since(
-                            &mut pages,
+                            &mut pages[tail..],
                             &semantic_snapshot,
                             semantic_order,
                             &semantic_id,
@@ -2847,17 +2887,17 @@ fn paginate_once(
                     }
                     if block_type.eq_ignore_ascii_case("Table") {
                         features.insert("rich-table".to_owned());
-                        let first_page = append_semantic_table(&mut pages, &block, document, trim)
+                        let first_page = append_semantic_table(&mut pages, block, document, trim)
                             .map_err(|diagnostic| {
-                                Box::new(RenderResponse::failed("rejected", diagnostic))
-                            })?;
+                            Box::new(RenderResponse::failed("rejected", diagnostic))
+                        })?;
                         assign_semantic_order_since(
-                            &mut pages,
+                            &mut pages[tail..],
                             &semantic_snapshot,
                             semantic_order,
                             &semantic_id,
                             None,
-                            browser_preview.then(|| table_text(&block)).as_deref(),
+                            browser_preview.then(|| table_text(block)).as_deref(),
                         );
                         if !block_id.is_empty() {
                             page_map.push(PageMapEntry {
@@ -2870,10 +2910,10 @@ fn paginate_once(
                         continue;
                     }
                     if block_type.eq_ignore_ascii_case("Figure") {
-                        let caption_style = block_style(document, &block, trim);
-                        let caption_runs = block_runs(document, &block, &caption_style);
+                        let caption_style = block_style(document, block, trim);
+                        let caption_runs = block_runs(document, block, &caption_style);
                         let caption_runs = if caption_runs.is_empty() {
-                            single_run(&string(&block, "caption"), caption_style.face)
+                            single_run(&string(block, "caption"), caption_style.face)
                         } else {
                             caption_runs
                         };
@@ -2942,10 +2982,10 @@ fn paginate_once(
                         if dedicated_page {
                             let mut page = dedicated_figure_page_with_layout(
                                 trim,
-                                &string(&block, "caption"),
+                                &string(block, "caption"),
                                 &caption_runs,
                                 &caption_style,
-                                string(&block, "assetId"),
+                                string(block, "assetId"),
                                 width_percent,
                                 focal_x,
                                 focal_y,
@@ -3015,10 +3055,10 @@ fn paginate_once(
                                 &mut pages,
                                 trim,
                                 &block_id,
-                                &string(&block, "caption"),
+                                &string(block, "caption"),
                                 &caption_runs,
                                 &caption_style,
-                                string(&block, "assetId"),
+                                string(block, "assetId"),
                                 width_percent,
                                 focal_x,
                                 focal_y,
@@ -3059,19 +3099,17 @@ fn paginate_once(
                             });
                         }
                         assign_semantic_order_since(
-                            &mut pages,
+                            &mut pages[tail..],
                             &semantic_snapshot,
                             semantic_order,
                             &semantic_id,
                             semantic_parent_id.as_deref(),
-                            browser_preview
-                                .then(|| string(&block, "caption"))
-                                .as_deref(),
+                            browser_preview.then(|| string(block, "caption")).as_deref(),
                         );
                         previous_space_after = spacing_after;
                         continue;
                     }
-                    let style = block_style(document, &block, trim);
+                    let style = block_style(document, block, trim);
                     if style.page_break_before
                         && pages.last().is_some_and(|page| {
                             page.kind == PageKind::Body && !page.lines.is_empty()
@@ -3084,10 +3122,10 @@ fn paginate_once(
                     let first_page = {
                         let language = block.get("language").and_then(Value::as_str);
                         if block_type.eq_ignore_ascii_case("ListItem") {
-                            let content_runs = block_runs(document, &block, &style);
+                            let content_runs = block_runs(document, block, &style);
                             append_list_item_with_gap(
                                 &mut pages,
-                                &list_marker(&block),
+                                &list_marker(block),
                                 &text,
                                 &content_runs,
                                 trim,
@@ -3098,7 +3136,7 @@ fn paginate_once(
                         } else {
                             check_layout_cancellation(job_root)?;
                             let place = |pages: &mut FlowPages| {
-                                let runs = display_block_runs(document, &block, &style, &text);
+                                let runs = display_block_runs(document, block, &style, &text);
                                 append_styled_runs_with_gap(
                                     pages, &text, &runs, trim, &style, language, gap_before,
                                 )
@@ -3109,22 +3147,24 @@ fn paginate_once(
                             let first = interactive::place_prose(
                                 &mut pages,
                                 chapter_ordinal,
-                                &block,
+                                block,
+                                trim,
+                                &style,
                                 gap_before,
                                 place,
                             );
                             first
                         }
                     };
-                    if block_type.eq_ignore_ascii_case("blockquote") || is_blockquote_role(&block) {
+                    if block_type.eq_ignore_ascii_case("blockquote") || is_blockquote_role(block) {
                         let defaults = &typography::defaults().blockquote;
                         set_line_color_since(
-                            &mut pages,
+                            &mut pages[tail..],
                             &semantic_snapshot,
                             defaults.text_color_rgb,
                         );
                         append_blockquote_decorations(
-                            &mut pages,
+                            &mut pages[tail..],
                             &semantic_snapshot,
                             trim,
                             &style,
@@ -3133,12 +3173,12 @@ fn paginate_once(
                     }
                     previous_space_after = style.space_after;
                     assign_semantic_order_since(
-                        &mut pages,
+                        &mut pages[tail..],
                         &semantic_snapshot,
                         semantic_order,
                         &semantic_id,
                         semantic_parent_id.as_deref(),
-                        browser_preview.then(|| block_text(&block)).as_deref(),
+                        browser_preview.then(|| block_text(block)).as_deref(),
                     );
                     if !block_id.is_empty() {
                         page_map.push(PageMapEntry {
@@ -6058,6 +6098,16 @@ fn normalized_alignment(value: &str) -> String {
         "end" => "right".to_owned(),
         normalized => normalized.to_owned(),
     }
+}
+
+fn is_prose(block: &Value) -> bool {
+    matches!(
+        block["type"].as_str(),
+        Some("Paragraph" | "Heading" | "BlockQuote")
+    ) && block["table"].is_null()
+        && block["content"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["type"] == "Text"))
 }
 
 fn prepare_numbered_notes(

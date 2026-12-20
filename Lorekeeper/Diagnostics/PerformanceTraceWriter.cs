@@ -21,6 +21,7 @@ public sealed class PerformanceTraceWriter : IPerformanceTraceWriter, IHostedSer
     private static readonly HashSet<string> AllowedMetrics = new(StringComparer.Ordinal)
     {
         "input-to-visible-frame",
+        "typeset-page-applied",
         "typeset-page-frame",
         "save-acknowledgment",
         "undo-to-visible-frame",

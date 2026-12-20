@@ -3150,6 +3150,14 @@ function manuscriptTextBlocks(document) {
     return result;
 }
 
+function replaceInlineContent(documentId, block, containerPath) {
+    return {
+        kind: "replaceInlineContent", blockId: block.id,
+        position: {documentId, containerPath, blockOrAtomId: block.id, offset: 0, affinity: "after"},
+        inlineContent: structuredClone(block.content || [])
+    };
+}
+
 function inlineAuthoringOperations(before, after) {
     const structure = document => {
         const copy = structuredClone(document);
@@ -3160,11 +3168,7 @@ function inlineAuthoringOperations(before, after) {
     if (!sameJson(structure(before), structure(after))) return null;
     const previous = new Map(manuscriptTextBlocks(before).map(item => [item.block.id, item]));
     return manuscriptTextBlocks(after).filter(({block}) => !sameInlineContent(previous.get(block.id).block, block))
-        .map(({block, path}) => ({
-            kind: "replaceInlineContent", blockId: block.id,
-            position: {documentId: before.manuscriptId, containerPath: path, blockOrAtomId: block.id, offset: 0, affinity: "after"},
-            inlineContent: structuredClone(block.content || [])
-        }));
+        .map(({block, path}) => replaceInlineContent(before.manuscriptId, block, path));
 }
 
 export function authoringOperations(before, after) {
@@ -3189,6 +3193,12 @@ export function authoringOperations(before, after) {
         if (!beforeById.has(id) && ++insertions > 1)
             return [{kind: "replaceRichDocument", richDocument: after}];
     }
+    // A split or join shifts the indexes of later blocks without moving them.
+    // Sending a move per shifted block makes an opening Enter rewrite a chapter.
+    const retained = (before.content || []).filter(block => afterById.has(block.id));
+    let retainedIndex = 0;
+    const reordered = (after.content || []).some(block =>
+        beforeById.has(block.id) && retained[retainedIndex++].id !== block.id);
     for (const block of before.content || []) {
         if (!afterById.has(block.id)) operations.push({kind: "deleteBlock", blockId: block.id});
     }
@@ -3215,13 +3225,10 @@ export function authoringOperations(before, after) {
         });
         else if (existing.styleRole !== afterBlock.styleRole)
             operations.push({kind: "setBlockStyle", blockId: afterBlock.id, styleRole: afterBlock.styleRole});
-        // Replace before reapplying every desired mark run. This deliberately
-        // handles mark-only edits and removed marks: AddMark-only deltas cannot
-        // express a deterministic removal when a valued mark changed.
-        if (!sameInlineContent(existing, afterBlock)) {
-            operations.push({kind: "replaceBlockText", blockId: afterBlock.id, text: blockText(afterBlock)});
-            operations.push(...markOperations(afterBlock));
-        }
+        // Plain-text replacements inherit marks from the old runs. The editor
+        // already knows the exact result, including deliberately unmarked text.
+        if (!sameInlineContent(existing, afterBlock))
+            operations.push(replaceInlineContent(before.manuscriptId, afterBlock, ["document"]));
         if (afterBlock.type === "figure" && existing.type === "figure"
             && !sameFigureProperties(existing, afterBlock))
             operations.push({
@@ -3236,7 +3243,7 @@ export function authoringOperations(before, after) {
             });
         if (!sameJson(existing.paragraphPresentation, afterBlock.paragraphPresentation))
             operations.push({kind: "setParagraphPresentation", blockId: afterBlock.id, paragraphPresentation: afterBlock.paragraphPresentation ?? null});
-        if (beforeById.get(afterBlock.id).index !== index)
+        if (reordered && beforeById.get(afterBlock.id).index !== index)
             operations.push({kind: "moveBlock", blockId: afterBlock.id, index});
     }
     return operations;
@@ -3635,14 +3642,15 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     let traceSequence = 0;
     const recordVisibleFrame = (metric, startedAt) => {
         if (!performanceTraceEnabled || !Number.isFinite(startedAt)) return;
-        requestAnimationFrame(() => {
-            const durationMilliseconds = performance.now() - startedAt;
-            if (!Number.isFinite(durationMilliseconds) || durationMilliseconds < 0) return;
+        const applied = performance.now() - startedAt;
+        const record = (name, duration) => {
+            if (!Number.isFinite(duration) || duration < 0) return;
             void dotNetRef.invokeMethodAsync(
-                "RecordPerformanceTrace",
-                metric,
-                durationMilliseconds,
-                ++traceSequence).catch(() => {});
+                "RecordPerformanceTrace", name, duration, ++traceSequence).catch(() => {});
+        };
+        requestAnimationFrame(() => {
+            record(metric, performance.now() - startedAt);
+            if (metric === "typeset-page-frame") record("typeset-page-applied", applied);
         });
     };
     let restoreInputFocus = false;
@@ -3847,6 +3855,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         if (adoptServerDocument) {
             discardImportResources(pendingImport?.resources);
             namedStyleRules.update(namedStyles);
+            typeset?.invalidate();
             pendingImport = null;
             pendingLocalTransition = null;
             replaceDocument(target.manuscriptJson);
@@ -4114,6 +4123,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             stageImportResources(resources);
             stagedResources = resources;
             namedStyleRules.update(namedStyles);
+            typeset?.invalidate();
             refreshStylePickers();
             pendingImport = {resources, operation: {kind: "insertSemanticFragment", position,
                 richDocument: fragment.document, secondBlockId, expectedDocumentFingerprint: targetVersion.fingerprint}};
@@ -4136,7 +4146,9 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         } finally {
             if (stagedResources && !applied) {
                 discardImportResources(stagedResources); pendingImport = null;
-                namedStyleRules.update(namedStyles); refreshStylePickers();
+                namedStyleRules.update(namedStyles);
+                typeset?.invalidate();
+                refreshStylePickers();
             }
             cancel.remove(); importBusy = false;
             if (!attachmentDisposed && root.isConnected) {
@@ -4275,7 +4287,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 scheduleSave();
                 if (!wasDirty || highestLocalSequence !== previousSequence) notifyWriterState();
             }
-            typeset?.update();
+            typeset?.update(inputStartedAt);
             if (!formatFrame) {
                 formatFrame = requestAnimationFrame(() => {
                     formatFrame = 0;
@@ -4287,7 +4299,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 });
             }
             schedulePersistentCaret();
-            if (inputStartedAt !== null)
+            if (inputStartedAt !== null && !typeset?.showing())
                 recordVisibleFrame("input-to-visible-frame", inputStartedAt);
         },
         handleDOMEvents: {
@@ -4555,6 +4567,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 namedStyles.sort((left, right) => left.name.localeCompare(right.name));
                 paragraphRoles.add(style.semanticRole);
                 namedStyleRules.update(namedStyles);
+                typeset?.invalidate();
                 const select = stylePicker.querySelector("select");
                 select.replaceChildren();
                 for (const [value, label] of styleOptions()) {

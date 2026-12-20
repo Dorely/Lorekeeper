@@ -50,7 +50,7 @@ fields were added explicitly as a requirements correction. No conformance
 assertion was removed or relaxed.
 
 The case `document_styles_and_leading_blank_lines_survive_pdf_encoding`
-checks supplied type, empty paragraph geometry, hard-break ranges and
+checks supplied type, empty paragraphs, spaces at line edges, hard breaks and
 the PDF text matrices. See the [comparison](../evidence/interactive-typesetting.md)
 for the separate screen and print boundaries.
 

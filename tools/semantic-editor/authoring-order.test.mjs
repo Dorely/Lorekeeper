@@ -27,3 +27,33 @@ test("a paste after the last block replays in draft order", () => {
     }
     assert.deepEqual(ids, ["opening", "first", "second", "third"]);
 });
+
+test("editing a marked run saves exact text and removed marks in both directions", () => {
+    const run = (text, marks = []) => ({type: "text", text, marks});
+    const italic = [{type: "emphasis", value: null}];
+    const doc = (...content) => ({manuscriptId: "book", content: [{id: "a", type: "paragraph", content}]});
+    const marked = doc(run("The tide", italic));
+    const mixed = doc(run("The tide", italic), run(" returned."));
+    const plain = doc(run("The tide returned."));
+    for (const [before, after] of [[marked, mixed], [mixed, plain], [plain, mixed], [mixed, marked]]) {
+        const batch = authoringOperations(before, after);
+        addAuthoringPreconditions(batch, before, after, new Map([["a", "base"]]));
+        assert.deepEqual(batch, [{
+            kind: "replaceInlineContent", blockId: "a", expectedElementFingerprint: "base",
+            position: {documentId: "book", containerPath: ["document"], blockOrAtomId: "a", offset: 0, affinity: "after"},
+            inlineContent: after.content[0].content
+        }]);
+    }
+});
+
+test("a leading blank does not reanchor unchanged paragraphs on save or Undo", () => {
+    const block = id => ({id, type: "paragraph", content: []});
+    const before = {content: [block("one"), block("two")]};
+    const after = {content: [block("blank"), ...before.content]};
+    const batch = authoringOperations(before, after);
+    addAuthoringPreconditions(batch, before, after, new Map([["one", "base"]]));
+    assert.equal(batch.length, 1);
+    assert.equal(batch[0].kind, "insertBlock");
+    assert.deepEqual(batch[0].insertAt, {beforeBlockId: "one"});
+    assert.deepEqual(authoringOperations(after, before), [{kind: "deleteBlock", blockId: "blank"}]);
+});

@@ -63,7 +63,7 @@
 }
 
 /* Keep the native textbox, selection and clipboard mounted. Only the
-   resolved sheet paints while Press owns presentation. */
+   resolved page and its selection are visible during editing. */
 .semantic-editor ::deep .semantic-editor-surface.press-input {
     position: fixed;
     top: 0;
@@ -97,7 +97,7 @@
 }
 
 .semantic-editor ::deep .press-paper {
-    container-type: inline-size;
+    background: white;
     position: relative;
     flex: none;
     margin: 1.25rem auto;
@@ -112,21 +112,6 @@
     inset: 0;
     width: 100%;
     height: 100%;
-}
-
-.semantic-editor ::deep .press-draft {
-    position: absolute;
-    z-index: 1;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    color: #111;
-    background: white;
-    font: 1rem/1.25 "Times New Roman", serif;
-    right: 8%;
-}
-
-.semantic-editor ::deep .press-draft i {
-    border-left: 2px solid currentColor;
 }
 
 .semantic-editor ::deep .semantic-editor-toolbar {

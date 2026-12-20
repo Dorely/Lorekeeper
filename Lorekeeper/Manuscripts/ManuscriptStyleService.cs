@@ -559,10 +559,15 @@ public sealed class ManuscriptStyleService(
         };
     }
 
+    internal static bool IsGenericFontKey(string key) =>
+        key.Equals("serif", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("sans", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("mono", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsSupportedFontKey(string value)
     {
         var key = value.Trim();
-        return new[] { "serif", "sans", "mono" }.Contains(key, StringComparer.OrdinalIgnoreCase)
+        return IsGenericFontKey(key)
             || PublicationBuiltInFonts.Find(key) is not null
             || key.StartsWith("project:", StringComparison.OrdinalIgnoreCase)
                 && Guid.TryParse(key["project:".Length..], out var id)

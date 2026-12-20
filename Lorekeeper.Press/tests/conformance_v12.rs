@@ -190,7 +190,7 @@ fn document_styles_and_leading_blank_lines_survive_pdf_encoding() {
     blocks.splice(0..0,[
         json!({"id":"space1","type":"Paragraph","content":[]}),
         json!({"id":"space2","type":"Paragraph","content":[]}),
-        json!({"id":"intro","type":"Paragraph","content":[{"type":"Text","text":"Opening\n\nAgain","marks":[]}]}),
+        json!({"id":"intro","type":"Paragraph","content":[{"type":"Text","text":" Opening \n\n Again ","marks":[]}]}),
     ]);
     job.write_request();
     let book = proof(&job);
@@ -207,7 +207,10 @@ fn document_styles_and_leading_blank_lines_survive_pdf_encoding() {
         })
         .collect::<Vec<_>>();
     assert_eq!(lines.len(), 5);
-    for (line, (start, end)) in lines.iter().zip([(0, 0), (0, 0), (0, 7), (8, 8), (9, 14)]) {
+    for (line, (start, end)) in lines
+        .iter()
+        .zip([(0, 0), (0, 0), (0, 9), (10, 10), (11, 18)])
+    {
         assert_eq!(line["sourceStartUtf16"], start);
         assert_eq!(line["sourceEndUtf16"], end);
     }
@@ -216,7 +219,10 @@ fn document_styles_and_leading_blank_lines_survive_pdf_encoding() {
         let advance = lines[i]["y"].as_f64().unwrap() - lines[i + 1]["y"].as_f64().unwrap();
         assert!((advance - step).abs() < 0.001, "baseline advance {advance}");
     }
+    assert_eq!(lines[2]["text"], " Opening ");
+    assert_eq!(lines[4]["text"], " Again ");
     assert_eq!(lines[2]["runs"][0]["face"], "MonoItalic");
+    assert_eq!(lines[4]["runs"][0]["face"], "MonoItalic");
     let output = job.render();
     assert!(output.status.success(), "{}", stderr(&output));
     compare_positions(&book, &job.artifact(&response(&output), "book-pdf"));

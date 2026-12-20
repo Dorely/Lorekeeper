@@ -19,9 +19,9 @@ export function compareWorker(job, root, resolve) {
         assert.equal(result.error, undefined);
         return result;
     }
-    function open() {
+    function open(emptyBlockId) {
         for (const font of job.fonts ?? []) stageFont(font);
-        return run({ request: job, chapterId: chapter.id });
+        return run({ request: job, chapterId: chapter.id, emptyBlockId });
     }
     function stageFont(font) {
         stage(readFileSync(root + "/input/" + font.relativePath));
@@ -32,24 +32,15 @@ export function compareWorker(job, root, resolve) {
     const original = chapter.blocks[start];
     const longer = structuredClone(original);
     longer.content[0].text += " The harbour lamps came on at dusk.".repeat(100);
-    const leading = ["blank1", "blank2"].map((id) => ({ id, type: "Paragraph", styleRole: "body", content: [] }));
+    const leading = ["blank1", "blank2"].map((id) => ({
+        id,
+        type: "Paragraph",
+        styleRole: "body",
+        content: [],
+    }));
     let compared = 0;
-    for (const change of [
-        null,
-        { start: 0, remove: 0, blocks: leading },
-        { start: 0, remove: 2, blocks: [] },
-        { start, remove: 1, blocks: [longer] },
-        { start, remove: 1, blocks: [original] },
-    ]) {
-        if (change) chapter.blocks.splice(change.start, change.remove, ...change.blocks);
+    function compare(result) {
         const native = resolve(job);
-        const result = change ? run({ change }) : open();
-        if (change?.blocks === leading) {
-            const first = run({ focus: ["blank1", 0] });
-            const blanks = first.page.layout.lines.filter((l) => ["blank1", "blank2"].includes(l.semanticId));
-            assert.equal(blanks.length, 2);
-            assert(blanks[0].y > blanks[1].y);
-        }
         assert.equal(result.count, native.pages.length);
         for (let i = result.first; i <= result.last; i++) {
             const sheet = run({ page: i });
@@ -58,6 +49,57 @@ export function compareWorker(job, root, resolve) {
             assert.deepEqual(sheet.matrices, native.imageMatrices[i]);
             for (const [key, path] of Object.entries(sheet.paths)) assert.equal(path, native.paths[key]);
             compared++;
+        }
+    }
+    for (const change of [
+        null,
+        { start: 0, remove: 0, blocks: leading },
+        { start: 0, remove: 2, blocks: [] },
+        { start, remove: 1, blocks: [longer] },
+        { start, remove: 1, blocks: [original] },
+    ]) {
+        if (change) chapter.blocks.splice(change.start, change.remove, ...change.blocks);
+        const result = change ? run({ change }) : open();
+        if (change?.blocks === leading) {
+            const first = run({ focus: ["blank1", 0] });
+            const blanks = first.page.layout.lines.filter((l) => ["blank1", "blank2"].includes(l.semanticId));
+            assert.equal(blanks.length, 2);
+            assert(blanks[0].y > blanks[1].y);
+        }
+        compare(result);
+    }
+
+    // An empty saved chapter has no blocks. The editor already has one
+    // identified paragraph. Exercise first input, in-place remeasurement,
+    // wrapping, an explicit break, a size change and reversal.
+    if (job.fonts?.length) {
+        chapter.blocks = [];
+        chapter.designedPages = [];
+        const draft = { id: "draft", type: "Paragraph", styleRole: "body", content: [] };
+        let result = open(draft.id);
+        chapter.blocks.push(draft);
+        compare(result);
+        const text = (text, ...marks) => ({ type: "Text", text, marks: marks.map((type) => ({ type })) });
+        const italic = text(" The office ", "Emphasis");
+        for (const [content, paragraphPresentation] of [
+            [[text(" ")]],
+            [[italic]],
+            [[italic, text("x́")]],
+            [[italic, text("x́", "Strong")]],
+            [[italic, text("was open. ".repeat(65))]],
+            [[italic, text("was open. ".repeat(65) + "Late.")]],
+            [[italic, text("\n\n open ")]],
+            [[italic], { fontSizePoints: 18 }],
+            [[]],
+        ]) {
+            const revised = { ...draft, content, paragraphPresentation };
+            chapter.blocks[0] = revised;
+            result = run({
+                page: result.number,
+                focus: [draft.id, 0],
+                change: { start: 0, remove: 1, blocks: [revised] },
+            });
+            compare(result);
         }
     }
     console.log("Matched", compared, "chapter pages before, during and after reflow.");

@@ -379,6 +379,105 @@ pub fn append_styled_runs_with_gap(
     }
     let (lines, wrapped_runs): (Vec<_>, Vec<_>) = wrapped.into_iter().unzip();
     let mut source = SourceCursor::new(text);
+    place_lines(
+        pages,
+        trim,
+        style,
+        previous_space_after,
+        lines.len(),
+        |i| &wrapped_runs[i],
+        |index, page_number| {
+            let line = &lines[index];
+            let line_runs = wrapped_runs[index].clone();
+            let uses_float = index < float_line_count && page_number == float_page;
+            let mut line_width = if uses_float {
+                available_width
+            } else {
+                default_width
+            };
+            let mut line_x = if uses_float { flow_x } else { default_x };
+            if index == 0 && !uses_float {
+                line_x += style.first_line_indent;
+                line_width = (line_width - style.first_line_indent.max(0.0)).max(0.0);
+            }
+            let estimated_width = measured_run_width(&line_runs, style.size);
+            let spaces = line.chars().filter(|character| *character == ' ').count();
+            let is_final_line = index + 1 == lines.len();
+            let word_spacing = justified_word_spacing(
+                style.alignment == "justify",
+                is_final_line,
+                false,
+                spaces,
+                estimated_width,
+                line_width,
+            );
+            let alignment_offset = match style.alignment.as_str() {
+                "center" => ((line_width - estimated_width) / 2.0).max(0.0),
+                "right" => (line_width - estimated_width).max(0.0),
+                _ => 0.0,
+            };
+            let baseline_offset_points =
+                line_baseline_offset_points(style.size, style.face, &line_runs);
+            let span = source.next_line(line);
+            LayoutLine {
+                text: line.clone(),
+                runs: line_runs,
+                size: style.size,
+                x: line_x + alignment_offset,
+                y: 0.0,
+                baseline_offset_points,
+                word_spacing,
+                character_spacing: 0.0,
+                rotation_degrees: 0.0,
+                rotation_origin_x: None,
+                rotation_origin_y: None,
+                opacity: 1.0,
+                light_text: false,
+                fill_rgb: None,
+                semantic_role: style.semantic_role,
+                artifact: false,
+                language: language.map(str::to_owned),
+                reading_order: None,
+                semantic_id: None,
+                semantic_parent_id: None,
+                source_start_utf16: span.map(|s| s.0),
+                source_end_utf16: span.map(|s| s.1),
+                link_page: None,
+            }
+        },
+    )
+}
+
+/// Reuse the horizontal measurements of one unnumbered paragraph in an
+/// unchanged font scope, style and measure. Never replay a float exclusion
+/// at a new origin. Page breaks and baselines always use the current page.
+pub fn place_measured_paragraph(
+    pages: &mut FlowPages,
+    trim: &PageGeometry,
+    style: &BlockStyle,
+    previous_space_after: f32,
+    lines: &[LayoutLine],
+) -> usize {
+    place_lines(
+        pages,
+        trim,
+        style,
+        previous_space_after,
+        lines.len(),
+        |i| &lines[i].runs,
+        |i, _| lines[i].clone(),
+    )
+}
+
+fn place_lines<'a>(
+    pages: &mut FlowPages,
+    trim: &PageGeometry,
+    style: &BlockStyle,
+    previous_space_after: f32,
+    count: usize,
+    runs_at: impl Fn(usize) -> &'a [LayoutRun],
+    mut measure: impl FnMut(usize, usize) -> LayoutLine,
+) -> usize {
     let mut offset = 0;
     let mut first_page = None;
     if style.page_break_before
@@ -395,7 +494,7 @@ pub fn append_styled_runs_with_gap(
     {
         pages.push(empty_body_page());
     }
-    while offset < lines.len() {
+    while offset < count {
         let gap_for_first = if offset == 0 {
             previous_space_after
         } else {
@@ -408,7 +507,7 @@ pub fn append_styled_runs_with_gap(
                 0
             }
         });
-        let remaining_lines = lines.len() - offset;
+        let remaining_lines = count - offset;
         if remaining_capacity == 0
             || (remaining_lines > remaining_capacity
                 && remaining_capacity < trim.minimum_orphan_lines)
@@ -438,8 +537,9 @@ pub fn append_styled_runs_with_gap(
                 .min(remaining_lines);
             }
         }
-        if let Some(permitted) = wrapped_runs[offset..offset + take].iter().position(|runs| {
-            runs.iter()
+        if let Some(permitted) = (offset..offset + take).position(|index| {
+            runs_at(index)
+                .iter()
                 .filter_map(|run| run.note_reference_id.as_ref())
                 .any(|id| {
                     pages
@@ -458,69 +558,14 @@ pub fn append_styled_runs_with_gap(
         let page_number = pages.len();
         let page = pages.last_mut().expect("body page");
         first_page.get_or_insert(page_number);
-        for (relative_index, line) in lines[offset..offset + take].iter().enumerate() {
-            let line_runs = wrapped_runs[offset + relative_index].clone();
-            let uses_float =
-                offset + relative_index < float_line_count && page_number == float_page;
-            let mut line_width = if uses_float {
-                available_width
-            } else {
-                default_width
-            };
-            let mut line_x = if uses_float { flow_x } else { default_x };
-            if offset == 0 && relative_index == 0 && !uses_float {
-                line_x += style.first_line_indent;
-                line_width = (line_width - style.first_line_indent.max(0.0)).max(0.0);
-            }
-            let estimated_width = measured_run_width(&line_runs, style.size);
-            let spaces = line.chars().filter(|character| *character == ' ').count();
-            let is_final_line = offset + relative_index + 1 == lines.len();
-            let word_spacing = justified_word_spacing(
-                style.alignment == "justify",
-                is_final_line,
-                false,
-                spaces,
-                estimated_width,
-                line_width,
-            );
-            let alignment_offset = match style.alignment.as_str() {
-                "center" => ((line_width - estimated_width) / 2.0).max(0.0),
-                "right" => (line_width - estimated_width).max(0.0),
-                _ => 0.0,
-            };
-            let y = if offset == 0 && relative_index == 0 {
+        for index in offset..offset + take {
+            let mut line = measure(index, page_number);
+            line.y = if index == 0 {
                 next_flow_baseline_with_gap(page, trim, style, true, previous_space_after)
             } else {
                 next_baseline(page, trim, style, false)
             };
-            let baseline_offset_points =
-                line_baseline_offset_points(style.size, style.face, &line_runs);
-            let span = source.next_line(line);
-            page.lines.push(LayoutLine {
-                text: line.clone(),
-                runs: line_runs,
-                size: style.size,
-                x: line_x + alignment_offset,
-                y,
-                baseline_offset_points,
-                word_spacing,
-                character_spacing: 0.0,
-                rotation_degrees: 0.0,
-                rotation_origin_x: None,
-                rotation_origin_y: None,
-                opacity: 1.0,
-                light_text: false,
-                fill_rgb: None,
-                semantic_role: style.semantic_role,
-                artifact: false,
-                language: language.map(str::to_owned),
-                reading_order: None,
-                semantic_id: None,
-                semantic_parent_id: None,
-                source_start_utf16: span.map(|s| s.0),
-                source_end_utf16: span.map(|s| s.1),
-                link_page: None,
-            });
+            page.lines.push(line);
         }
         offset += take;
     }
@@ -798,7 +843,9 @@ pub fn runs_for_line(
     let inserted_hyphen = end - start < line.len();
     let line_start = *search_offset + start;
     let line_end = *search_offset + end;
-    *search_offset = line_end;
+    // Consume a source break exactly once, just like SourceCursor. The
+    // following line can begin with intentional, styled whitespace.
+    *search_offset = line_end + usize::from(full_text.as_bytes().get(line_end) == Some(&b'\n'));
     let mut output = Vec::new();
     let mut run_start = 0;
     for run in source_runs {
@@ -885,14 +932,25 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
             .next_back()
             .copied();
         let (end, line) = if let Some(end) = allowed {
-            (end, text[start..end].trim().to_owned())
+            // Discard the separator at a soft wrap only. The author can
+            // place a caret before, between and after actual edge spaces.
+            let raw = &text[start..end];
+            (
+                end,
+                if end == text.len() {
+                    raw
+                } else {
+                    raw.trim_end()
+                }
+                .to_owned(),
+            )
         } else {
             let natural_end = opportunities
                 .range((target + 1)..)
                 .next()
                 .copied()
                 .unwrap_or(text.len());
-            let word = text[start..natural_end].trim();
+            let word = text[start..natural_end].trim_end();
             let syllables = hyphenate(word, Lang::English).collect::<Vec<_>>();
             let mut prefix = String::new();
             for syllable in syllables.iter().take(syllables.len().saturating_sub(1)) {
@@ -902,7 +960,7 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
                 prefix.push_str(syllable);
             }
             if prefix.is_empty() {
-                (target, text[start..target].trim().to_owned())
+                (target, text[start..target].trim_end().to_owned())
             } else {
                 (start + prefix.len(), format!("{prefix}-"))
             }

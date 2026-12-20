@@ -1,6 +1,5 @@
 import { Selection, TextSelection } from "prosemirror-state";
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const pascal = (name) => name[0].toUpperCase() + name.slice(1);
 
 // Only ordinary text has a one-to-one local projection. Occurrence IDs,
@@ -47,54 +46,23 @@ function delta(before, after, convert) {
 function pageRows(doc, page) {
     const offsets = new Map();
     doc.forEach((node, pos) => {
-        if (
-            node.isTextblock &&
-            node.type.name !== "figure" &&
-            !node.content.content.some((n) => n.isAtom && !n.isText && n.type.name !== "hard_break")
-        )
-            offsets.set(node.attrs.id, { pos: pos + 1, node });
+        if (simple(node)) offsets.set(node.attrs.id, { pos: pos + 1, node });
     });
     const rows = [];
-    page.lines.forEach((line, index) => {
-        const source = offsets.get(line.semanticId);
-        if (
-            !source ||
-            line.sourceStartUtf16 == null ||
-            line.sourceEndUtf16 == null ||
-            line.sourceEndUtf16 > source.node.content.size ||
-            line.rotationDegrees
-        )
-            return;
-        const start = source.pos + line.sourceStartUtf16,
-            end = source.pos + line.sourceEndUtf16;
-        const stops = new Map([[start, line.x]]);
-        for (const run of page.runs[index])
-            for (const g of run.glyphs) {
-                const from = start + g.start;
-                if (from > end) continue;
-                if (g.end - g.start <= 1) stops.set(from, g.x);
-                else {
-                    // Split a ligature only at actual grapheme boundaries.
-                    const parts = [...segmenter.segment(line.text.slice(g.start, g.end))];
-                    parts.forEach((part, i) =>
-                        stops.set(from + part.index, g.x + (g.advance * i) / parts.length),
-                    );
-                }
-                stops.set(Math.min(start + g.end, end), g.x + g.advance);
-            }
+    for (const line of page.rows) {
+        const source = offsets.get(line.id);
+        if (!source || line.end > source.node.content.size) continue;
+        const start = source.pos + line.start,
+            end = source.pos + line.end;
+        const stops = new Map();
+        for (let i = 0; i < line.stops.length; i += 2) stops.set(start + line.stops[i], line.stops[i + 1]);
         const prev = rows.at(-1);
         if (prev?.source === source) {
             for (let p = prev.end + 1; p < start; p++) prev.stops.set(p, prev.stops.get(prev.end));
             prev.end = start - 1;
         }
-        const tail = source.node.textBetween(line.sourceEndUtf16, source.node.content.size, "", " ");
-        let last = end;
-        if (tail && !tail.trim()) {
-            last += tail.length;
-            stops.set(last, stops.get(end) ?? line.x);
-        }
-        rows.push({ source, start, end: last, stops, y: page.height - line.y, size: line.size });
-    });
+        rows.push({ source, start, end, stops, y: line.y, size: line.size });
+    }
     return rows;
 }
 
@@ -161,15 +129,13 @@ export function createTypesetView({
     paper.setAttribute("aria-hidden", "true");
     const ink = document.createElement("canvas"),
         overlay = document.createElement("canvas");
-    const draft = document.createElement("span");
-    draft.className = "press-draft";
-    paper.append(ink, overlay, draft);
+    const painter = ink.getContext("bitmaprenderer");
+    paper.append(ink, overlay);
     surface.after(paper);
     let active = false,
         worker = null,
         busy = false,
         refresh = false,
-        frame = 0,
         composing = false;
     let page = null,
         rows = [],
@@ -186,15 +152,15 @@ export function createTypesetView({
     function sync() {
         manuscript.setAttribute("aria-pressed", String(!active));
         typeset.setAttribute("aria-pressed", String(active));
-        const show = active && !!page && !composing;
+        const show = active && !!page;
         surface.classList.toggle("press-input", show);
         if (view.dom.spellcheck === show) view.dom.spellcheck = !show;
         paper.hidden = !show;
         for (const el of [prev, position, next, smaller, larger]) el.hidden = !show;
         if (!show) return;
         position.textContent = "Page " + (page.number + 1) + " of " + page.count;
-        prev.disabled = busy || page.number <= page.first;
-        next.disabled = busy || page.number >= page.last;
+        prev.disabled = page.number <= page.first;
+        next.disabled = page.number >= page.last;
         smaller.disabled = scale <= 0.75;
         larger.disabled = scale >= 3;
         paper.style.width =
@@ -203,26 +169,23 @@ export function createTypesetView({
                 : page.width * scale + "px";
         paper.style.aspectRatio = page.width + "/" + page.height;
     }
+    const density = () => Math.max(2, Math.min(3, scale * window.devicePixelRatio));
     function zoom(by) {
+        const previous = density();
         const actual = paper.getBoundingClientRect().width / page.width;
         scale = Math.max(0.75, Math.min(3, actual + by));
         sync();
+        if (density() !== previous && !busy) schedule();
     }
     function close(reason = "") {
         active = false;
         worker?.terminate();
         worker = null;
-        cancelAnimationFrame(frame);
-        frame = 0;
         busy = refresh = false;
         page = visible = sent = pending = changedAt = cursor = anchor = null;
         rows = [];
-        draft.hidden = true;
         message.textContent = reason;
         sync();
-    }
-    function fail() {
-        close("Press couldn't prepare this chapter. Continue in Manuscript or retry Typeset.");
     }
     async function open() {
         worker?.terminate();
@@ -232,10 +195,12 @@ export function createTypesetView({
         message.textContent = "Preparing pages…";
         sync();
         let current;
+        worker = null;
         try {
             current = worker = new Worker("/js/press-layout-worker.js", { type: "module" });
             current.onerror = () => {
-                if (current === worker) fail();
+                if (current === worker)
+                    close("The page renderer could not start. Reload the app or continue in Manuscript.");
             };
             current.onmessage = ({ data }) => {
                 if (current !== worker) {
@@ -243,31 +208,46 @@ export function createTypesetView({
                     return;
                 }
                 busy = false;
+                if (data.reload) return waitForSave(true);
                 if (data.error) {
                     if (sent !== view.state.doc) waitForSave();
                     else close(data.error);
                     return;
                 }
                 const staleFocus = !pending && requestedFocus !== view.state.selection.head;
-                if (sent !== view.state.doc || staleFocus || refresh || composing) {
+                if (sent !== view.state.doc || staleFocus || refresh) {
                     data.bitmap.close();
                     schedule();
                     return;
                 }
+                const sizeChanged = ink.width !== data.bitmap.width || ink.height !== data.bitmap.height;
+                if (sizeChanged) {
+                    ink.width = overlay.width = data.bitmap.width;
+                    ink.height = overlay.height = data.bitmap.height;
+                }
+                const updateControls =
+                    sizeChanged ||
+                    !page ||
+                    page.number !== data.number ||
+                    page.count !== data.count ||
+                    page.first !== data.first ||
+                    page.last !== data.last;
+                // Replace the previous complete frame atomically. The caret is
+                // drawn over the same revision, with no substitute text layer.
                 visible = sent;
                 page = data;
-                ink.width = overlay.width = data.bitmap.width;
-                ink.height = overlay.height = data.bitmap.height;
-                ink.getContext("bitmaprenderer").transferFromImageBitmap(data.bitmap);
+                painter.transferFromImageBitmap(data.bitmap);
                 rows = pageRows(visible, page);
-                sync();
-                message.textContent = "";
-                draft.hidden = true;
+                if (updateControls) sync();
+                if (message.textContent) message.textContent = "";
                 if (pending?.navigate) {
-                    const row = pending.navigate > 0 ? rows[0] : rows.at(-1);
+                    const { navigate, x, extend } = pending;
+                    const row = navigate > 0 ? rows[0] : rows.at(-1);
                     pending = null;
-                    if (row) select(row.start, row.start);
-                    else paper.scrollIntoView({ block: "nearest" });
+                    if (row) {
+                        const at = x == null ? row.start : closest(row.stops, ([, px]) => px - x)[0];
+                        select(extend ? view.state.selection.anchor : at, at);
+                    } else paper.scrollIntoView({ block: "nearest" });
                 }
                 highlight(true);
                 if (changedAt != null) {
@@ -284,48 +264,52 @@ export function createTypesetView({
             sent = view.state.doc;
             const bytes = await context();
             if (current !== worker) return;
-            if (sent !== view.state.doc) {
-                busy = false;
-                return waitForSave();
-            }
+            // Loading can overlap typing. Start with the captured revision
+            // and let the normal coalescing path apply intervening text.
             requestedFocus = view.state.selection.head;
-            current.postMessage({ context: bytes, projectId, command: { focus: focus() } }, [bytes]);
+            const command = { focus: focus() };
+            const first = sent.firstChild;
+            if (sent.childCount === 1 && first.type.name === "paragraph" && !first.content.size)
+                command.emptyBlockId = first.attrs.id;
+            current.postMessage({ context: bytes, projectId, command, density: density() }, [bytes]);
         } catch {
-            if (active && current === worker) fail();
+            if (active && (!worker || current === worker))
+                close("Unable to load the saved book for Typeset. Check the chapter save, then retry.");
         }
     }
-    function waitForSave() {
+    function waitForSave(loadFont = false) {
         refresh = true;
-        message.textContent = "Refreshing after save…";
+        message.textContent = loadFont ? "Loading the selected font…" : "Refreshing after save…";
         if (!isWriterDirty()) schedule();
+        else if (loadFont) void saveNow();
     }
     function focus() {
         const head = view.state.selection.$head;
         return head.parent.attrs.id ? [head.parent.attrs.id, head.parentOffset] : null;
     }
+    // Start work in the input turn. Waiting for the next animation frame
+    // before posting added a whole frame to every styled edit. While busy,
+    // coalesce against the last sent immutable document.
     function schedule() {
-        if (!active || frame || busy || composing) return;
-        frame = requestAnimationFrame(() => {
-            frame = 0;
-            if (!active || busy || composing) return;
-            if (refresh) {
-                if (!isWriterDirty()) open();
-                return;
-            }
-            const doc = view.state.doc;
-            const change = doc === sent ? undefined : delta(sent, doc, domainBlockFromNode);
-            if (change === null) return waitForSave();
-            const command = { change, page: pending?.page ?? page?.number, focus: pending ? null : focus() };
-            sent = doc;
-            busy = true;
-            requestedFocus = view.state.selection.head;
-            worker.postMessage({ command });
-            sync();
-        });
+        if (!active || busy) return;
+        if (refresh) {
+            if (!isWriterDirty()) open();
+            return;
+        }
+        const doc = view.state.doc;
+        const change = doc === sent ? undefined : delta(sent, doc, domainBlockFromNode);
+        if (change === null) return waitForSave();
+        const command = { change, page: pending?.page ?? page?.number, focus: pending ? null : focus() };
+        sent = doc;
+        busy = true;
+        requestedFocus = view.state.selection.head;
+        worker.postMessage({ command, density: density() });
     }
-    function navigate(direction) {
+    function navigate(direction, x = null, extend = false) {
         if (!page || busy || visible !== view.state.doc) return;
-        pending = { page: page.number + direction, navigate: direction };
+        const target = page.number + direction;
+        if (target < page.first || target > page.last) return;
+        pending = { page: target, navigate: direction, x, extend };
         schedule();
     }
 
@@ -342,8 +326,9 @@ export function createTypesetView({
         return closest(row.stops, ([, px]) => px - x)?.[0];
     }
     paper.onpointerdown = (e) => {
-        if (e.button || visible !== view.state.doc || composing) return;
+        if (e.button || composing) return;
         e.preventDefault();
+        if (visible !== view.state.doc) return;
         const pos = hit(e);
         if (pos === undefined) return;
         anchor = e.shiftKey ? view.state.selection.anchor : pos;
@@ -364,7 +349,6 @@ export function createTypesetView({
         ctx.setTransform(overlay.width / page.width, 0, 0, overlay.height / page.height, 0, 0);
         ctx.clearRect(0, 0, page.width, page.height);
         const { head, from, to } = view.state.selection;
-        const previous = cursor;
         cursor = null;
         for (const row of rows) {
             if (from > row.end || to < row.start) continue;
@@ -377,18 +361,11 @@ export function createTypesetView({
             ctx.fillRect(left, top, from === to ? 1 : Math.max(1, x(Math.min(to, row.end)) - left), height);
         }
         if (!cursor) {
-            if (
-                view.state.selection.$head.parent.isTextblock &&
-                view.state.selection.$head.parent.content.size === 0
-            ) {
-                cursor = previous;
-                echo();
-            } else if (!rows.length || !view.state.selection.$head.parent.isTextblock) {
+            if (!rows.length || !view.state.selection.$head.parent.isTextblock)
                 message.textContent = "Use Manuscript for structured content.";
-            }
             return;
         }
-        draft.hidden = true;
+        if (message.textContent && !refresh) message.textContent = "";
         if (reveal) {
             const box = paper.getBoundingClientRect();
             const y = box.top + (cursor.top * box.height) / page.height;
@@ -405,40 +382,18 @@ export function createTypesetView({
         }
     }
 
-    // Immediate local feedback while Press is shaping. This is transient
-    // input only. It never determines a line break or supplies a saved value.
-    function echo() {
-        const head = view.state.selection.$head;
-        if (!head.parent.isTextblock) return;
-        const at = head.parentOffset;
-        const row = cursor?.row;
-        const same = row?.source.node.attrs.id === head.parent.attrs.id;
-        const start = same ? Math.max(0, Math.min(at, row.start - row.source.pos)) : 0;
-        const end = Math.min(head.parent.content.size, Math.max(at, same ? row.end - row.source.pos : at));
-        const left = head.parent.textBetween(Math.max(start, at - 80), at, "", " ");
-        const right = head.parent.textBetween(at, end, "", " ");
-        draft.replaceChildren(left, document.createElement("i"), right);
-        const x = row?.stops.get(row.start) ?? page.width * 0.13;
-        const top = (cursor?.top ?? page.height * 0.15) + (same ? 0 : (cursor?.height ?? 0) * 1.2);
-        draft.style.left = (x * 100) / page.width + "%";
-        draft.style.top = (top * 100) / page.height + "%";
-        draft.style.fontSize = ((row?.size ?? 12) * 100) / page.width + "cqw";
-        draft.hidden = false;
-    }
-    function update() {
-        if (!active || composing) return;
+    function update(inputStartedAt) {
+        if (!active) return;
         const { doc, selection } = view.state;
         if (visible !== doc) {
             pending = null;
-            changedAt = performance.now();
-            if (page) {
-                if (!message.textContent) message.textContent = "Updating…";
-                echo();
-            }
+            // Measure from the oldest outstanding edit through a real styled
+            // page. A later keystroke cannot shorten the reported duration.
+            changedAt ??= inputStartedAt ?? performance.now();
             schedule();
         } else if (page && lastSelection !== selection) {
             highlight(true);
-            if (!cursor && selection.$head.parent.content.size && !busy) schedule();
+            if (!cursor && !busy) schedule();
         }
         lastSelection = selection;
     }
@@ -486,7 +441,10 @@ export function createTypesetView({
             case "ArrowUp": {
                 const direction = event.key === "ArrowDown" ? 1 : -1;
                 const other = rows[rows.indexOf(row) + direction];
-                if (!other) return false;
+                if (!other) {
+                    navigate(direction, x, event.shiftKey);
+                    return true;
+                }
                 pos = closest(other.stops, ([, px]) => px - x)[0];
                 break;
             }
@@ -548,7 +506,6 @@ export function createTypesetView({
         "compositionstart",
         () => {
             composing = true;
-            sync();
         },
         { signal: events.signal },
     );
@@ -556,8 +513,7 @@ export function createTypesetView({
         "compositionend",
         () => {
             composing = false;
-            sync();
-            if (active) schedule();
+            update();
         },
         { signal: events.signal },
     );

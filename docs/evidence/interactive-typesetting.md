@@ -253,3 +253,58 @@ paragraphs. The initial five-state run matched 80 chapter pages across the
 three fixtures. A separate native conformance case changes the body face,
 italic setting and paragraph spacing, checks the two blank baselines and
 hard-break offsets and compares the encoded PDF origins.
+
+## Styled page and saved manuscript
+
+The development editor now keeps one complete page visible while the
+next is composed. The worker returns only ink and caret positions. The
+editor never paints temporary text with a substitute font. The baseline
+comparison above has been extended to 90 chapter pages, including the
+transition from a new empty chapter, mixed marks, spaces, hard breaks,
+line wrapping and a direct paragraph size change. A whole body paragraph
+with unchanged vertical geometry can reuse the previous line positions.
+The native compositor starts from the request every time.
+
+Reproduced two additional failures with a disposable Windows development
+profile. Appending ordinary text after an italic run could turn the new
+text italic on save. Replacing the full runs fixed this across reload,
+Undo and Redo. A direct Monospace selection used the embedded family in the
+worker but failed font staging on reopen and export. The same saved revision
+now reopens and exports using Roboto Mono, including the italic face.
+Changing the font to one absent from the open job also loaded the correct
+face after saving. Previously persisted unintended marks cannot be inferred
+from the text alone.
+
+An isolated local browser session exercised repeated Enter at the start,
+typing between consecutive hard breaks, mixed roman and italic text,
+changing a paragraph's font, jumping to the end, save and reload. The
+single long chapter began with 80,080 synthetic words. An opt-in timing run
+included a leading Enter, typing at the beginning and end, inline marks
+and a paragraph font change. It recorded the oldest pending edit through
+a matching styled page, including the caret. Times are milliseconds.
+
+| Event | Samples | Median | p95 | Maximum |
+|---|---:|---:|---:|---:|
+| Page applied in the client | 217 | 5.1 | 17.4 | 84.3 |
+| Next animation-frame callback | 217 | 19.1 | 33.0 | 84.7 |
+| Save acknowledgment in Debug | 5 | 1681.8 | 2223.3 | 2223.3 |
+
+This meets the 50 ms p95 local layout budget. The 16 ms feedback goal
+remains open. Frame callbacks and bitmap transfers cannot measure physical
+display latency. The small save sample includes structural changes and
+is independent of the typing path. The separate load of a new font can
+require saving, rereading the book and opening a new worker. Native IME
+candidate placement and screen reader behavior still need platform checks.
+
+The resulting Core reading copy contained 298 tagged PDF pages. Replayed
+its staged synthetic request and font bytes through the shipped Wasm ABI.
+For both chapters (pages 4–298), matched page dimensions and 403,462
+glyph origins across 8,232 layout lines and page labels. Compared every
+text matrix with resolved coordinates, checked the glyph counts and
+excluded missing-glyph codes. This document had no additional content
+transform. Maximum coordinate difference was zero at the serialized
+precision. The first three pages were outside the chapter navigators.
+Poppler and MuPDF checks also confirmed line breaks, the mixed faces and
+inter-paragraph space on the opening pages. This establishes matching
+geometry for that request. It makes no claim about display smoothing,
+print color conversion, or other revisions.

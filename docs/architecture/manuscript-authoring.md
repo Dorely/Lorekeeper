@@ -314,8 +314,11 @@ errors.
 
 For explicitly authorized local measurements, the editor bridge may
 emit a timestamp-only diagnostic event after the next visible frame for accepted
-input, Typeset page replacement, save acknowledgment, Undo/Redo completion, and editor attachment after
-chapter navigation. The bridge sends a fixed metric name, numeric duration, and
+input, save acknowledgment, Undo/Redo completion, and editor attachment after
+chapter navigation. Typeset records the time from the oldest pending edit to
+the installation of a matching page and caret, and separately to the next
+animation-frame callback. Neither timing measures the physical display.
+The bridge sends a fixed metric name, numeric duration, and
 sequence to the host trace writer; it never sends manuscript text, document IDs,
 selection content, credentials, or provider data. The path is absent unless the
 host has enabled an output below `.artifacts/performance/`; it is neither a UI
@@ -336,15 +339,21 @@ consumers through the existing services and project mutation fence.
 Within Edit, Manuscript and Typeset share one ProseMirror document, selection,
 history and journal. The view choice is local to the mounted chapter.
 [Typeset](../../tools/semantic-editor/src/typeset.js) keeps the native multiline
-input and paints the active page from Press. It maps source ranges and glyph
-clusters to text positions. Generated content has no editable stops. Use
-Manuscript for tables, atoms, captions and other structured edits. During
-composition the native input is visible. The transient typing line is local
-feedback. Its measurements have no effect on pagination. If preparation
-fails, Manuscript stays available. No screen result can save or export text.
+input and paints the active page with the document typography and publication
+layout. The last complete page stays visible until matching ink and caret
+positions are ready. This also applies during native text composition.
+Pen advances locate insertion points, including spaces, empty paragraphs
+and hard breaks. Ligatures split only at grapheme boundaries. Generated
+content has no editable stops. Use Manuscript for tables, atoms, captions
+and other structured edits. If preparation fails, Manuscript stays available.
+No screen result can save or export text.
 
 The client coalesces ordinary edits in immutable document nodes. It derives
 the local inverse on early Undo and the durable operations when saving.
+Edits to an existing text block use fingerprinted `ReplaceInlineContent`
+with the complete runs. A plain-text rewrite may inherit earlier marks
+and cannot describe an intentional end to emphasis. Splitting or joining
+a paragraph leaves the relative order of following blocks unchanged.
 A batch inserting multiple blocks uses one ordered rich replacement guarded
 by the base document fingerprint. Applying several adjacent inserts after
 the same base anchor would reverse the appended paragraphs. Word counts
