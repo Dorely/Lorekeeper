@@ -75,9 +75,12 @@ simulate a printer profile or replace final PDF inspection.
 
 Typeset captures a saved Core Book or draft release through the publication
 request builder and checks the active revision. This advisory read never
-freezes the writer. Each worker processes one change at a time. The client
-drops stale responses and coalesces further changes against the last sent
-document. Ordinary text and marks can replace a contiguous block range.
+freezes the writer. Each worker processes one change at a time. During a
+continuous run of local keyboard edits the client shows completed pages in
+order with their own selection, then sends any further changes as one delta
+against the last sent document. A change of focus, history, composition or
+book context invalidates superseded results. Ordinary text and marks can
+replace a contiguous block range.
 Changes involving numbering, citations, notes or artwork refresh from the
 saved document. Generic serif, sans and mono selections use embedded
 faces. A newly requested font outside the captured set requires another

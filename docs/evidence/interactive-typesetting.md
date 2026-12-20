@@ -428,3 +428,45 @@ positions across 8,245 lines and labels matched at serialized precision.
 All 144 distinct face and glyph pairs matched the embedded subset shapes.
 The last sheet was blank padding. The three opening pages were outside
 the chapter comparison.
+
+### Splits, joins and key repeat
+
+The previous typing samples had only two leading Returns. On a fresh copy
+of the 80,255-word, 300-page paperback, sent 16 Returns at the start and
+removed them with Backspace. Added 24 paragraphs, returned to the start
+and removed them with Delete. Added and removed 12 hard breaks in the first
+paragraph and 16 paragraphs at the end. Search and Assistant Memory were
+open. All 136 changes used the normal development app and keyboard path.
+
+Temporary timings put about 17 ms of a leading Return inside the browser
+editor update. A CSS sibling count used to enable offscreen paragraphs in
+Manuscript also invalidated styles in the Typeset input. Replacing it with
+a class from the immutable document count reduced this step to about 3 ms.
+That allowed faster repeat, sometimes outrunning the worker. Waiting for
+the latest edit on every reply could then discard an entire run of pages.
+
+The following comparison uses the same keystrokes and starting content.
+The second run includes the Search change, overlaps composition with
+the textbox update, and shows complete ordered pages during repeat.
+It starts timing synchronous line commands at keydown. The earlier run
+started at dispatch. Durations go back to the first edit included in each
+update, even when several edits appear together. The development browser
+determines the input cadence. Values are milliseconds.
+
+| Version | Applied updates | Median | p95 | Maximum | Over 50 ms | Next frame p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 136 | 26.6 | 52.7 | 59.1 | 16 | 59.1 |
+| Input and Search changes | 118 | 16.55 | 42.1 | 53.9 | 2 | 48.8 |
+
+Both slower updates in the latter run occurred during forward Delete.
+Verified the caret and styling after moving the opening onto the next
+page. A multiline edit survived save, Undo, Redo and reload. Search kept
+a manual chapter result during saves and removed it on Add to context.
+No external embedding service was enabled.
+
+A later exploratory build ran with animation callbacks arriving in
+one-second batches, even after bringing the browser forward. One run
+produced only 13 page updates for 184 inputs, with a 251 ms median and
+546 ms maximum. Those conditions were unsuitable for comparing interactive
+frame rates. The additional styling experiment was discarded. These
+measurements do not establish latency in Electron or on other machines.

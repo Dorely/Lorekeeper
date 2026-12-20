@@ -80,7 +80,7 @@
 
 /* Skip layout of remote paragraphs in long free-flow drafts. Always lay
    out the selection and keep the offscreen Typeset input fully addressable. */
-.semantic-editor ::deep .semantic-editor-surface:not(.press-input) .semantic-prosemirror:has(> :nth-child(200)) > p:not(.manuscript-active) {
+.semantic-editor ::deep .semantic-editor-surface:not(.press-input) .semantic-prosemirror.manuscript-long > p:not(.manuscript-active) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 6em;
 }

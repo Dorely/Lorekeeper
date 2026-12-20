@@ -315,9 +315,11 @@ errors.
 For explicitly authorized local measurements, the editor bridge may
 emit a timestamp-only diagnostic event after the next visible frame for accepted
 input, save acknowledgment, Undo/Redo completion, and editor attachment after
-chapter navigation. Typeset records the time from the oldest pending edit to
-the installation of a matching page and caret, and separately to the next
-animation-frame callback. Neither timing measures the physical display.
+chapter navigation. Typeset records the time from the oldest edit included
+in each update to installation of a matching page and caret, and separately
+to the next animation-frame callback. Synchronous Enter, Backspace and Delete
+commands start at keydown. Plain insertions start at the input event.
+Other document changes use transaction dispatch. Neither timing measures the physical display.
 The bridge sends a fixed metric name, numeric duration, and
 sequence to the host trace writer; it never sends manuscript text, document IDs,
 selection content, credentials, or provider data. The path is absent unless the
@@ -340,8 +342,14 @@ Within Edit, Manuscript and Typeset share one ProseMirror document, selection,
 history and journal. The view choice is local to the mounted chapter.
 [Typeset](../../tools/semantic-editor/src/typeset.js) keeps the native multiline
 input and paints the active page with the document typography and publication
-layout. The last complete page stays visible until matching ink and caret
-positions are ready. This also applies during native text composition.
+layout. Long drafts use the editor's block count to enable offscreen layout
+skipping in Manuscript. Counting siblings with CSS made structural changes
+expensive even in the hidden Typeset input. For ordinary typing, the worker
+can start from the accepted immutable transaction before the browser updates
+the native textbox. The page and caret advance together. While multiple keys
+are pending, each completed page uses its own selection. Pointer positioning
+waits for the latest document. Navigation, history and native composition end
+this sequence and require a matching current page.
 Pen advances locate insertion points, including spaces, empty paragraphs
 and hard breaks. Ligatures split only at grapheme boundaries. Generated
 content has no editable stops. Use Manuscript for tables, atoms, captions

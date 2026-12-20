@@ -1,6 +1,7 @@
 import { Selection, TextSelection } from "prosemirror-state";
 
 const pascal = (name) => name[0].toUpperCase() + name.slice(1);
+export const isLongDraft = (doc) => doc.childCount >= 200;
 
 // Only ordinary text has a one-to-one local projection. Occurrence IDs,
 // numbering, citations, tables and art belong to the publication service.
@@ -143,7 +144,8 @@ export function createTypesetView({
         visible = null,
         pending = null,
         changedAt = null;
-    let requestedFocus = null;
+    let requestedFocus = null,
+        typing = null;
     let lastSelection = null,
         scale = 1.5,
         anchor = null,
@@ -182,7 +184,7 @@ export function createTypesetView({
         worker?.terminate();
         worker = null;
         busy = refresh = false;
-        page = visible = sent = pending = changedAt = cursor = anchor = null;
+        page = visible = sent = pending = changedAt = cursor = anchor = typing = null;
         rows = [];
         message.textContent = reason;
         sync();
@@ -191,7 +193,7 @@ export function createTypesetView({
         worker?.terminate();
         active = busy = true;
         refresh = false;
-        pending = null;
+        pending = typing = null;
         message.textContent = "Preparing pages…";
         sync();
         let current;
@@ -214,8 +216,17 @@ export function createTypesetView({
                     else close(data.error);
                     return;
                 }
+                // Under key repeat the next input can arrive before every reply.
+                // Advance through complete, ordered snapshots instead of freezing
+                // until typing stops. Only consecutive local text edits qualify.
+                const batch = typing;
+                typing = null;
+                const following =
+                    batch?.queuedAt != null && !refresh && sent !== view.state.doc
+                        ? delta(sent, view.state.doc, domainBlockFromNode)
+                        : null;
                 const staleFocus = !pending && requestedFocus !== view.state.selection.head;
-                if (sent !== view.state.doc || staleFocus || refresh) {
+                if (!following && (sent !== view.state.doc || staleFocus || refresh)) {
                     data.bitmap.close();
                     schedule();
                     return;
@@ -252,11 +263,10 @@ export function createTypesetView({
                         select(extend ? view.state.selection.anchor : at, at);
                     } else paper.scrollIntoView({ block: "nearest" });
                 }
-                highlight(true);
-                if (changedAt != null) {
-                    recordVisibleFrame("typeset-page-frame", changedAt);
-                    changedAt = null;
-                }
+                highlight(true, following ? batch.selection : view.state.selection);
+                if (changedAt != null) recordVisibleFrame("typeset-page-frame", changedAt);
+                changedAt = following ? batch.queuedAt : null;
+                if (following) send(view.state, following, true);
             };
             if (isWriterDirty()) await saveNow();
             if (current !== worker) return;
@@ -286,13 +296,49 @@ export function createTypesetView({
         if (!isWriterDirty()) schedule();
         else if (loadFont) void saveNow();
     }
-    function focus() {
-        const head = view.state.selection.$head;
+    function focus(selection = view.state.selection) {
+        const head = selection.$head;
         return head.parent.attrs.id ? [head.parent.attrs.id, head.parentOffset] : null;
     }
-    // Start work in the input turn. Waiting for the next animation frame
-    // before posting added a whole frame to every styled edit. While busy,
-    // coalesce against the last sent immutable document.
+    function send({ doc, selection }, change, input = false) {
+        const command = {
+            change,
+            page: pending?.page ?? page?.number,
+            focus: pending ? null : focus(selection),
+        };
+        sent = doc;
+        busy = true;
+        requestedFocus = selection.head;
+        typing = input ? { selection, queuedAt: null } : null;
+        worker.postMessage({ command, density: density() });
+    }
+    // The transaction is accepted. Let the worker compose while the browser
+    // updates the native textbox. Navigation, history and composition end a
+    // burst and return to requiring the latest document and focus.
+    function beforeUpdate(next, typedAt) {
+        if (
+            typedAt == null ||
+            !page ||
+            refresh ||
+            pending ||
+            composing ||
+            !(next.selection instanceof TextSelection)
+        ) {
+            typing = null;
+            return;
+        }
+        if (busy) {
+            if (typing) typing.queuedAt ??= typedAt;
+            return;
+        }
+        // A failed preview must not prevent installing or saving the edit.
+        try {
+            const change = delta(sent, next.doc, domainBlockFromNode);
+            if (change) send(next, change, true);
+        } catch {
+            close("The page renderer stopped. Continue in Manuscript or reopen Typeset.");
+        }
+    }
     function schedule() {
         if (!active || busy) return;
         if (refresh) {
@@ -302,11 +348,7 @@ export function createTypesetView({
         const doc = view.state.doc;
         const change = doc === sent ? undefined : delta(sent, doc, domainBlockFromNode);
         if (change === null) return waitForSave();
-        const command = { change, page: pending?.page ?? page?.number, focus: pending ? null : focus() };
-        sent = doc;
-        busy = true;
-        requestedFocus = view.state.selection.head;
-        worker.postMessage({ command, density: density() });
+        send(view.state, change);
     }
     function navigate(direction, x = null, extend = false) {
         if (!page || busy || visible !== view.state.doc) return;
@@ -347,11 +389,11 @@ export function createTypesetView({
         anchor = null;
     };
 
-    function highlight(reveal = false) {
+    function highlight(reveal = false, selection = view.state.selection) {
         const ctx = overlay.getContext("2d");
         ctx.setTransform(overlay.width / page.width, 0, 0, overlay.height / page.height, 0, 0);
         ctx.clearRect(0, 0, page.width, page.height);
-        const { head, from, to } = view.state.selection;
+        const { head, from, to } = selection;
         cursor = null;
         for (const row of rows) {
             if (from > row.end || to < row.start) continue;
@@ -364,7 +406,7 @@ export function createTypesetView({
             ctx.fillRect(left, top, from === to ? 1 : Math.max(1, x(Math.min(to, row.end)) - left), height);
         }
         if (!cursor) {
-            if (!rows.length || !view.state.selection.$head.parent.isTextblock)
+            if (!rows.length || !selection.$head.parent.isTextblock)
                 message.textContent = "Use Manuscript for structured content.";
             return;
         }
@@ -402,7 +444,7 @@ export function createTypesetView({
     }
     function key(event) {
         if (
-            (active || view.state.doc.childCount >= 200) &&
+            (active || isLongDraft(view.state.doc)) &&
             !composing &&
             !event.isComposing &&
             (event.ctrlKey || event.metaKey) &&
@@ -508,6 +550,7 @@ export function createTypesetView({
     view.dom.addEventListener(
         "compositionstart",
         () => {
+            typing = null;
             composing = true;
         },
         { signal: events.signal },
@@ -522,6 +565,7 @@ export function createTypesetView({
     );
     sync();
     return {
+        beforeUpdate,
         update,
         key,
         showing: () => !paper.hidden,

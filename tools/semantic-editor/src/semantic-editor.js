@@ -6,7 +6,7 @@ import {GapCursor, gapCursor} from "prosemirror-gapcursor";
 import {closeHistory} from "prosemirror-history";
 import {keymap} from "prosemirror-keymap";
 import {findImportPosition, insertSemanticFragment, journalImportResources} from "./semantic-import.js";
-import {createTypesetView} from "./typeset.js";
+import {createTypesetView, isLongDraft} from "./typeset.js";
 import {createNoteEditor} from "./note-editor.js";
 
 const idsKey = new PluginKey("lorekeeper-block-ids");
@@ -3510,6 +3510,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     let applyingAuthoringHistory = false;
     let pendingLocalTransition = null;
     let typeset = null;
+    let commandStartedAt = null;
     let countTimer = null;
     let formatFrame = 0;
     // A locally visible Undo/Redo may be waiting for the batch it reverses to
@@ -4236,12 +4237,20 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         editable: () => !readOnly,
         decorations(state) {
             const {doc, selection} = state;
-            if (doc.childCount < 200 || !selection.empty || selection.$head.depth !== 1) return null;
+            if (!isLongDraft(doc) || !selection.empty || selection.$head.depth !== 1) return null;
             return DecorationSet.create(doc, [Decoration.node(selection.$head.before(), selection.$head.after(),
                 {class: "manuscript-active"})]);
         },
         handleScrollToSelection: () => typeset?.showing() ?? false,
-        handleKeyDown: (_, event) => typeset?.key(event) ?? false,
+        handleKeyDown: (_, event) => {
+            // ProseMirror's split and join commands dispatch synchronously.
+            // Never attribute a later native edit to an unhandled key.
+            if (!event.isComposing && ["Enter", "Backspace", "Delete"].includes(event.key)) {
+                commandStartedAt = event.timeStamp;
+                queueMicrotask(() => { commandStartedAt = null; });
+            }
+            return typeset?.key(event) ?? false;
+        },
         dispatchTransaction(transaction) {
             if (!shouldApplyAuthoringTransaction(transaction, {
                 readOnly,
@@ -4270,9 +4279,11 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 ? captureStableSelection(view) : null;
             const previousSequence = highestLocalSequence;
             const wasDirty = isWriterDirty();
-            const inputStartedAt = transaction.docChanged
-                ? transaction.getMeta("inputStartedAt") ?? performance.now() : null;
+            const typedAt = transaction.docChanged && !applyingAuthoringHistory && !isPaste
+                ? transaction.getMeta("inputStartedAt") ?? commandStartedAt : null;
+            const inputStartedAt = transaction.docChanged ? typedAt ?? performance.now() : null;
             const next = view.state.apply(transaction);
+            typeset?.beforeUpdate(next, typedAt);
             view.updateState(next);
             if (transaction.docChanged && !applyingAuthoringHistory) {
                 changeGeneration++;
@@ -4359,13 +4370,13 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         transformPasted(slice) {
             return sanitizePastedSlice(slice, paragraphRoles, characterRoles, imageById);
         },
-        attributes: {
-            class: "semantic-prosemirror",
+        attributes: state => ({
+            class: isLongDraft(state.doc) ? "semantic-prosemirror manuscript-long" : "semantic-prosemirror",
             role: "textbox",
             "aria-label": "Manuscript text editor",
             "aria-multiline": "true",
             spellcheck: "true"
-        }
+        })
     });
     surface.append(persistentCaret);
     const performNoteHistory = async redo => {
