@@ -1,6 +1,6 @@
 import { draw } from "./draw.mjs";
 const name = new URLSearchParams(location.search).get("sample") ?? "rich";
-if (!["rich", "book", "custom"].includes(name)) throw Error("Unknown sample");
+if (!["rich", "book", "custom", "print"].includes(name)) throw Error("Unknown sample");
 const book = await (await fetch("/" + name + ".json")).json();
 const paths = new Map(Object.entries(book.paths).map(([key, path]) => [key, new Path2D(path)]));
 const pixel = await (await fetch("/pixel.png")).arrayBuffer();
@@ -23,6 +23,7 @@ for (const [i, page] of book.pages.entries()) {
     canvas.width = page.width * 2;
     canvas.height = page.height * 2;
     canvas.style.width = (page.width * 4) / 3 + "px";
+    if (book.monochrome) canvas.style.filter = "grayscale(1)";
     canvas.setAttribute("aria-hidden", "true");
     const ctx = canvas.getContext("2d");
     ctx.scale(2, 2);

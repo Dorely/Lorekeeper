@@ -39,6 +39,8 @@ pub struct Page {
     pub(crate) label: Option<Run>,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    // Translation of all marks from trim space to the physical sheet.
+    content_offset: [f32; 2],
 }
 
 impl Page {
@@ -53,6 +55,10 @@ impl Page {
     }
     pub fn size(&self) -> (f32, f32) {
         (self.width, self.height)
+    }
+    /// Translation in points from the trim origin to the physical sheet.
+    pub fn content_offset(&self) -> [f32; 2] {
+        self.content_offset
     }
     pub fn resolve(layout: LayoutPage, width: f32, height: f32) -> Result<Self, Diagnostic> {
         let width = layout.width_points.unwrap_or(width);
@@ -73,8 +79,105 @@ impl Page {
             label,
             width,
             height,
+            content_offset: [0.; 2],
         })
     }
+
+    /// Resolve an interior leaf in physical page order, including bleed.
+    pub fn resolve_interior(
+        mut layout: LayoutPage,
+        index: usize,
+        trim_width: f32,
+        trim_height: f32,
+        bleed: f32,
+    ) -> Result<Self, Diagnostic> {
+        let offset = position_interior(&mut layout, index, trim_width, trim_height, bleed);
+        let mut page = Self::resolve(layout, trim_width + bleed, trim_height + 2. * bleed)?;
+        page.content_offset = offset;
+        Ok(page)
+    }
+
+    /// Raw positioned-page jobs can supply bleed at PDF encoding time.
+    /// A prepositioned interior already has its final artwork geometry.
+    pub(crate) fn output_layout(
+        &self,
+        index: usize,
+        trim_width: f32,
+        trim_height: f32,
+        bleed: f32,
+    ) -> Result<(LayoutPage, [f32; 2]), Diagnostic> {
+        let mut layout = self.layout.clone();
+        let offset = if self.content_offset == [0.; 2] {
+            position_interior(&mut layout, index, trim_width, trim_height, bleed)
+        } else {
+            if self.content_offset != origin(index, bleed)
+                || self.width != trim_width + bleed
+                || self.height != trim_height + 2. * bleed
+            {
+                return Err(Diagnostic::error(
+                    "PRESS_PAGE_GEOMETRY_MISMATCH",
+                    "Resolved interior pages must retain their trim, bleed and binding side.",
+                ));
+            }
+            self.content_offset
+        };
+        Ok((layout, offset))
+    }
+}
+
+fn origin(index: usize, bleed: f32) -> [f32; 2] {
+    [if index % 2 == 1 { bleed } else { 0. }, bleed]
+}
+
+fn position_interior(
+    page: &mut LayoutPage,
+    index: usize,
+    trim_width: f32,
+    trim_height: f32,
+    bleed: f32,
+) -> [f32; 2] {
+    if bleed <= 0. || page.width_points.is_some() || page.kind == PageKind::Cover {
+        return [0.; 2];
+    }
+    let offset = origin(index, bleed);
+    let extend = |x: &mut f32, y: &mut f32, width: &mut f32, height: &mut f32, rotation: f32| {
+        const EDGE_EPSILON: f32 = 0.25;
+        if rotation.abs() > f32::EPSILON || bleed <= f32::EPSILON {
+            return;
+        }
+        if offset[0] > 0. && *x <= EDGE_EPSILON {
+            *x -= bleed;
+            *width += bleed;
+        } else if offset[0] == 0. && *x + *width >= trim_width - EDGE_EPSILON {
+            *width += bleed;
+        }
+        if *y <= EDGE_EPSILON {
+            *y -= bleed;
+            *height += bleed;
+        }
+        if *y + *height >= trim_height - EDGE_EPSILON {
+            *height += bleed;
+        }
+    };
+    for image in &mut page.images {
+        extend(
+            &mut image.x,
+            &mut image.y,
+            &mut image.width,
+            &mut image.height,
+            image.rotation_degrees,
+        );
+    }
+    for shape in &mut page.shapes {
+        extend(
+            &mut shape.x,
+            &mut shape.y,
+            &mut shape.width,
+            &mut shape.height,
+            shape.rotation_degrees,
+        );
+    }
+    offset
 }
 
 pub fn resolve_line(line: &LayoutLine) -> Result<Vec<Run>, Diagnostic> {

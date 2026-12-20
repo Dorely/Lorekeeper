@@ -29,7 +29,11 @@ now occupy room in the book, including before the first word. Recheck
 pagination when preparing a new PDF of an existing project. Switch to
 Manuscript for structured content such as tables and note references.
 Read previews the selected chapter. Typeset uses the surrounding book,
-so generated matter can change the page number.
+so generated matter can change the page number. To compare against a
+paperback PDF, choose its editable draft in **Content**. Typeset shows
+the physical sheet, including bleed and the alternating inside edge.
+Black-and-white interiors show grayscale artwork. Screen smoothing and
+printed color can still differ.
 
 The 90-second [trailer](media/trailer/README.md) is one live end-to-end run in a
 synthetic project, from premise to prepared book files, with captions,

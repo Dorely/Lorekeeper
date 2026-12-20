@@ -88,6 +88,7 @@ struct Book {
 #[derive(Serialize)]
 struct Sheet {
     page: resolved::Page,
+    monochrome: bool,
     paths: BTreeMap<String, String>,
     matrices: Vec<[f32; 6]>,
     number: usize,
@@ -337,13 +338,8 @@ impl Book {
                 }
             }
         }
-        let trim = &self.request.trim;
-        let page = resolved::Page::resolve(
-            self.pages[index].clone(),
-            trim.width_inches * 72. + trim.bleed_inches * 72.,
-            trim.height_inches * 72. + 2. * (trim.bleed_inches * 72.),
-        )
-        .map_err(|d| d.message.into_string())?;
+        let page = super::resolve_leaf(self.pages[index].clone(), index, &self.request.trim)
+            .map_err(|d| d.message.into_string())?;
         let matrices = page
             .layout()
             .images
@@ -363,6 +359,7 @@ impl Book {
             })
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Sheet {
+            monochrome: self.request.monochrome_interior(),
             paths: screen::paths([&page])?,
             page,
             matrices,

@@ -58,6 +58,17 @@ raster of the visible page and source coordinates to the client. The
 outlines and the same placement matrices as PDF. Read uses the chapter
 preview request and retains its selectable browser trace.
 
+The native job and the worker resolve interior leaves in physical order.
+The layout stays in bottom-up trim coordinates. Each page records its
+physical width, height and `contentOffset` in points. On a sheet with
+bleed the bottom offset is the bleed amount. The left offset is also the
+bleed amount on even-numbered pages. Resolution extends eligible edge
+art before computing image matrices. The PDF writer and canvas translate
+all marks once. Hit testing and selection use that same offset. A job
+with a `monochrome` interior uses grayscale on the page canvas only.
+Selection and caret retain their UI colors. Screen rendering does not
+simulate a printer profile or replace final PDF inspection.
+
 Typeset captures a saved Core Book or draft release through the publication
 request builder and checks the active revision. This advisory read never
 freezes the writer. Each worker processes one change at a time. The client

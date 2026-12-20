@@ -603,6 +603,20 @@ pub fn resolve_book(job_root: &Path) -> RenderResult<()> {
     )
 }
 
+fn resolve_leaf(
+    page: LayoutPage,
+    index: usize,
+    trim: &crate::model::Trim,
+) -> Result<press_engine::resolved::Page, Diagnostic> {
+    press_engine::resolved::Page::resolve_interior(
+        page,
+        index,
+        trim.width_inches * 72.,
+        trim.height_inches * 72.,
+        trim.bleed_inches * 72.,
+    )
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -> RenderResult<()> {
     report_progress(job_root, request, 1, "Validating input");
@@ -786,7 +800,13 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
     let bleed = request.trim.bleed_inches * 72.;
     let width = request.trim.width_inches * 72.;
     let height = request.trim.height_inches * 72.;
-    let book = press_engine::resolved::resolve(&layout.pages, width + bleed, height + 2. * bleed)
+    let book = layout
+        .pages
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, page)| resolve_leaf(page, i, &request.trim))
+        .collect::<Result<Vec<_>, _>>()
         .map_err(resolve_error)?;
     let front = if cover_only && is_digital_pdf {
         press_engine::resolved::resolve(cover_page.as_slice(), width, height)
@@ -858,6 +878,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
             covers: Vec<Page>,
             front: Vec<Page>,
             bleed: f32,
+            monochrome: bool,
             image_matrices: Vec<Vec<[f32; 6]>>,
             page_map: Vec<PageMapEntry>,
         }
@@ -871,6 +892,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
             covers,
             front,
             bleed,
+            monochrome: request.monochrome_interior(),
             image_matrices: art,
             page_map: layout.page_map,
         };
@@ -896,7 +918,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
         .iter()
         .flat_map(|(_, page)| page.images.iter().map(|image| image.asset_id.clone()))
         .collect::<BTreeSet<_>>();
-    let black_and_white = request.ink == "BlackAndWhite";
+    let black_and_white = request.monochrome_interior();
     let (interior_images, cover_images) = if black_and_white {
         let mut interior_progress = |completed: usize, total: usize| {
             report_fraction(
@@ -1499,7 +1521,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
                 ]
             } else {
                 let mut spaces = vec!["DeviceGray".to_owned()];
-                if !interior_images.is_empty() && request.ink == "Color" {
+                if !interior_images.is_empty() && !request.monochrome_interior() {
                     spaces.push("DeviceRGB".to_owned());
                 }
                 spaces
@@ -1507,7 +1529,7 @@ fn run_parsed(job_root: &Path, request: &RenderRequest, proof: Option<String>) -
             interior_image_color_space: (!cover_only
                 && layout.pages.iter().any(|page| !page.images.is_empty()))
             .then(|| {
-                (if request.ink == "BlackAndWhite" {
+                (if request.monochrome_interior() {
                     "DeviceGray"
                 } else if is_pdfx {
                     "DeviceCMYK"

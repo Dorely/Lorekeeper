@@ -67,6 +67,12 @@ pub struct RenderRequest {
     pub fonts: Vec<FontDeclaration>,
 }
 
+impl RenderRequest {
+    pub fn monochrome_interior(&self) -> bool {
+        self.ink == "BlackAndWhite"
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum OutputPurpose {

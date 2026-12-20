@@ -3519,6 +3519,7 @@ fn print_full_bleed_uses_vendor_leaf_and_trim_boxes() {
     }]);
     job.write_request();
 
+    let book = proof(&job);
     let output = job.render();
     assert!(
         output.status.success(),
@@ -3535,7 +3536,36 @@ fn print_full_bleed_uses_vendor_leaf_and_trim_boxes() {
         .unwrap()["pageNumber"]
         .as_u64()
         .unwrap() as u32;
-    let pdf = Document::load(job.artifact(&response, "interior-pdf")).unwrap();
+    let path = job.artifact(&response, "interior-pdf");
+    let pdf = Document::load(&path).unwrap();
+    // Trim origins alternate sides. The writer must apply the same
+    // transform that the screen uses for all marks on the sheet.
+    for (leaf, (sheet, id)) in book["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(pdf.get_pages().into_values())
+        .enumerate()
+    {
+        let x = if leaf % 2 == 1 { 9.0 } else { 0.0 };
+        assert_eq!(sheet["contentOffset"], json!([x, 9.0]));
+        let commands = lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap();
+        let cm = commands
+            .operations
+            .iter()
+            .find(|op| op.operator == "cm")
+            .unwrap();
+        assert_eq!(
+            cm.operands.iter().map(number).collect::<Vec<_>>(),
+            vec![1., 0., 0., 1., x, 9.]
+        );
+        let trim = inherited(&pdf, pdf.get_dictionary(id).unwrap(), b"TrimBox")
+            .and_then(|value| dereference(&pdf, value))
+            .and_then(|value| value.as_array().ok())
+            .unwrap();
+        assert_eq!((number(&trim[0]), number(&trim[1])), (x, 9.0));
+    }
+    compare_positions(&book, &path);
     let page_id = pdf.get_pages()[&page_number];
     let page = pdf.get_dictionary(page_id).unwrap();
     let media = inherited(&pdf, page, b"MediaBox")

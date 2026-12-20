@@ -136,11 +136,18 @@ where
             "A PDF must contain at least one page.",
         ));
     }
-    let mut pages = sheets
-        .iter()
-        .map(|sheet| sheet.layout.clone())
-        .collect::<Vec<_>>();
-    extend_edge_art_into_print_bleed(&mut pages, options);
+    let mut pages = Vec::with_capacity(sheets.len());
+    let mut origins = Vec::with_capacity(sheets.len());
+    for (index, sheet) in sheets.iter().enumerate() {
+        let (page, origin) = sheet.output_layout(
+            index,
+            options.trim_width,
+            options.trim_height,
+            options.interior_bleed,
+        )?;
+        pages.push(page);
+        origins.push(origin);
+    }
     // The caller's map spans every artifact in the job (interior, front cover, each cover
     // surface), and flattening adds a full raster for every item it bakes into lower art.
     // Each PDF embeds only the rasters its own pages paint.
@@ -487,20 +494,8 @@ where
         let page_width = page_model.width_points.unwrap_or(options.width);
         let page_height = page_model.height_points.unwrap_or(options.height);
         let page_box = Rect::new(0.0, 0.0, page_width, page_height);
-        let uses_print_bleed = options.interior_bleed > 0.0
-            && page_model.width_points.is_none()
-            && page_model.kind != PageKind::Cover;
-        let content_offset_x = if uses_print_bleed && index % 2 == 1 {
-            options.interior_bleed
-        } else {
-            0.0
-        };
-        let content_offset_y = if uses_print_bleed {
-            options.interior_bleed
-        } else {
-            0.0
-        };
-        let trim_box = if uses_print_bleed {
+        let [content_offset_x, content_offset_y] = origins[index];
+        let trim_box = if content_offset_y > 0.0 {
             Rect::new(
                 content_offset_x,
                 content_offset_y,
@@ -1453,56 +1448,6 @@ fn apply_opacity(content: &mut Content, opacity: f32) {
     let key = opacity_key(opacity);
     if key < 1_000 {
         content.set_parameters(Name(opacity_name(key).as_bytes()));
-    }
-}
-
-fn extend_edge_art_into_print_bleed(pages: &mut [LayoutPage], options: &PdfOptions) {
-    let bleed = options.interior_bleed;
-    if bleed <= f32::EPSILON {
-        return;
-    }
-    const EDGE_EPSILON: f32 = 0.25;
-    for (page_index, page) in pages.iter_mut().enumerate() {
-        if page.width_points.is_some() || page.kind == PageKind::Cover {
-            continue;
-        }
-        let outer_left = page_index % 2 == 1;
-        for image in &mut page.images {
-            if image.rotation_degrees.abs() > f32::EPSILON {
-                continue;
-            }
-            if outer_left && image.x <= EDGE_EPSILON {
-                image.x -= bleed;
-                image.width += bleed;
-            } else if !outer_left && image.x + image.width >= options.trim_width - EDGE_EPSILON {
-                image.width += bleed;
-            }
-            if image.y <= EDGE_EPSILON {
-                image.y -= bleed;
-                image.height += bleed;
-            }
-            if image.y + image.height >= options.trim_height - EDGE_EPSILON {
-                image.height += bleed;
-            }
-        }
-        for shape in &mut page.shapes {
-            if shape.rotation_degrees.abs() > f32::EPSILON {
-                continue;
-            }
-            if outer_left && shape.x <= EDGE_EPSILON {
-                shape.x -= bleed;
-                shape.width += bleed;
-            } else if !outer_left && shape.x + shape.width >= options.trim_width - EDGE_EPSILON {
-                shape.width += bleed;
-            }
-            if shape.y <= EDGE_EPSILON {
-                shape.y -= bleed;
-                shape.height += bleed;
-            }
-            if shape.y + shape.height >= options.trim_height - EDGE_EPSILON {
-                shape.height += bleed;
-            }
-        }
     }
 }
 

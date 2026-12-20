@@ -15,12 +15,59 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 mkdirSync("dist", { recursive: true });
 writeFileSync("dist/pixel.png", pixel);
 
+function freshJob() {
+    const root = mkdtempSync(resolve("dist/job-"));
+    mkdirSync(root + "/input/assets", { recursive: true });
+    writeFileSync(root + "/input/assets/pixel.png", pixel);
+    return root;
+}
+
+function paperback(source) {
+    const job = structuredClone(source);
+    const bytes = readFileSync(press + "/assets/print-artifact-profiles-v1.json");
+    const registry = JSON.parse(bytes);
+    const { key, pdfProfile, coverModes, trimSizes, allowsCustomTrim, ...product } = registry.profiles.find(
+        (p) => p.key === "kdp-pb-bw-50-2252",
+    );
+    job.profile = pdfProfile;
+    job.ink = product.interiorProcess;
+    job.trim.bleedInches = 0.125;
+    job.cover.barcodeMode = "LorekeeperBarcode";
+    job.cover.surfaces = ["perfect-bound-outside"];
+    job.printArtifactProfile = {
+        ...product,
+        registryVersion: registry.registryVersion,
+        registrySha256: sha(bytes),
+        artifactProfileKey: key,
+        coverMode: "Simplex",
+        requiredCoverSurfaces: job.cover.surfaces,
+    };
+    const blocks = job.document.sections[0].chapters[0].blocks;
+    const figure = blocks.find((block) => block.type === "Figure");
+    blocks.push({
+        ...figure,
+        id: "edge-art",
+        caption: "",
+        content: [],
+        presentation: {
+            ...figure.presentation,
+            placement: "FullBleed",
+            widthPercent: 100,
+            alignment: "Center",
+            textWrap: "None",
+            startOnNewPage: true,
+            captionPlacement: "Hidden",
+        },
+    });
+    return job;
+}
+
 for (const [name, fixture] of [
     ["rich", "rich-content-v14"],
     ["book", "full-model-v13"],
     ["custom", "full-model-v12"],
 ]) {
-    let root = mkdtempSync(resolve("dist/job-"));
+    let root = freshJob();
     const run = (op) =>
         JSON.parse(
             execFileSync(press + "/target/debug/lorekeeper-press", [op, "--job-root", root], {
@@ -28,9 +75,9 @@ for (const [name, fixture] of [
                 maxBuffer: 16 * 1024 * 1024,
             }),
         );
-    function save(snapshot, name) {
+    function save(snapshot, name, kind = "book-pdf") {
         const result = run("render");
-        const artifact = result.artifacts.find((a) => a.kind === "book-pdf");
+        const artifact = result.artifacts.find((a) => a.kind === kind);
         const bytes = readFileSync(root + "/" + artifact.relativePath);
         writeFileSync("dist/" + name + ".json", JSON.stringify(snapshot));
         writeFileSync("dist/" + name + ".pdf", bytes);
@@ -43,8 +90,6 @@ for (const [name, fixture] of [
     job.cover.barcodeMode = "None";
     job.cover.surfaces = [];
     Object.assign(job.assets[0], { byteLength: pixel.length, sha256: sha(pixel) });
-    mkdirSync(root + "/input/assets", { recursive: true });
-    writeFileSync(root + "/input/assets/pixel.png", pixel);
     if (name === "custom") {
         const font = readFileSync(press + "/engine/assets/fonts/nunito/Nunito-Regular.ttf");
         mkdirSync(root + "/input/fonts");
@@ -86,10 +131,11 @@ for (const [name, fixture] of [
             styleRole: "body",
             content: [{ type: "Text", text: "This light was once a star. ".repeat(15), marks: [] }],
         });
-    compareWorker(current, root, (request) => {
+    function resolveJob(request) {
         writeFileSync(root + "/input/request.json", JSON.stringify(request));
         return run("resolve");
-    });
+    }
+    compareWorker(current, root, resolveJob);
     writeFileSync(root + "/input/request.json", JSON.stringify(job));
     const original = structuredClone(job);
     const before = run("resolve");
@@ -125,12 +171,30 @@ for (const [name, fixture] of [
             placements(after),
         );
         save(after, name + "-edited");
-        root = mkdtempSync(resolve("dist/job-"));
-        mkdirSync(root + "/input/assets", { recursive: true });
-        writeFileSync(root + "/input/assets/pixel.png", pixel);
+        root = freshJob();
         writeFileSync(root + "/input/request.json", JSON.stringify(original));
     }
     const proof = run("resolve");
     assert.deepEqual(proof, before);
     save(proof, name);
+    if (name === "book") {
+        root = freshJob();
+        const print = paperback(current);
+        compareWorker(print, root, resolveJob);
+        const interior = resolveJob(print);
+        assert(interior.monochrome);
+        const edge = interior.pageMap.find((entry) => entry.blockId === "edge-art");
+        const leaf = interior.pages[edge.pageNumber - 1];
+        const [dx, dy] = leaf.contentOffset;
+        assert(
+            leaf.layout.images.some(
+                ({ x, y, width, height }) =>
+                    x + dx <= 0 &&
+                    y + dy <= 0 &&
+                    x + dx + width >= leaf.width &&
+                    y + dy + height >= leaf.height,
+            ),
+        );
+        save(interior, "print", "interior-pdf");
+    }
 }

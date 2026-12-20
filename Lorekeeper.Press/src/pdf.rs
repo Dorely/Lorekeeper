@@ -35,7 +35,7 @@ pub fn interior(request: &RenderRequest, pdf_x: bool, pdf_a: bool) -> PdfOptions
             .then_some(request.cover.as_ref())
             .flatten()
             .and_then(|cover| parse_hex_color(&cover.background_color)),
-        expected_image_color_space: if request.ink == "BlackAndWhite" {
+        expected_image_color_space: if request.monochrome_interior() {
             ImageColorSpace::Gray
         } else if pdf_x {
             ImageColorSpace::Cmyk

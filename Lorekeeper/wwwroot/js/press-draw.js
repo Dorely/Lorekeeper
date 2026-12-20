@@ -71,6 +71,7 @@ export function draw(ctx, sheet, paths, matrices = [], assets = new Map()) {
     ctx.save();
     ctx.translate(0, sheet.height);
     ctx.scale(1, -1);
+    if (sheet.contentOffset) ctx.translate(...sheet.contentOffset);
     if (layout.paintOrder.length) {
         for (const entry of layout.paintOrder) {
             if ("Shape" in entry) shape(entry.Shape);

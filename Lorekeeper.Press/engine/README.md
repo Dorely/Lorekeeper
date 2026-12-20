@@ -126,8 +126,15 @@ alone cannot authenticate its own origin. Keep font licenses and the
 Use `resolved::Page::resolve` in the active font scope. The immutable result
 holds the layout, ordered runs, label and source font glyphs. Coordinates
 are PDF points from the bottom left before line rotation and sheet bleed
-translation. Cluster ranges are half-open UTF-16 offsets within the rendered
-line. Byte ranges address the individual run. Flow line source offsets
+translation. For bound interiors use `resolved::Page::resolve_interior`
+with the zero-based leaf index, trim width, trim height and bleed in points.
+It extends eligible edge art and exposes the translation in
+`Page::content_offset()`. Apply this once to all marks, including the label.
+Pass those same pages in order to `pdf::render_resolved` with matching
+geometry. Raw `render_pages` callers can still supply bleed at encoding.
+
+Cluster ranges are half-open UTF-16 offsets within the rendered line.
+Byte ranges address the individual run. Flow line source offsets
 exclude inserted hyphens. Generated matter may have no editable source.
 Keep the same font scope for `font::subset_for_resolved` and
 `pdf::render_resolved`. Missing subset entries fail encoding. The wrapper

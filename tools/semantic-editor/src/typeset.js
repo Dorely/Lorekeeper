@@ -234,6 +234,9 @@ export function createTypesetView({
                     page.last !== data.last;
                 // Replace the previous complete frame atomically. The caret is
                 // drawn over the same revision, with no substitute text layer.
+                // Print ink applies to the complete artwork, never to selection or caret.
+                if (page?.monochrome !== data.monochrome)
+                    ink.style.filter = data.monochrome ? "grayscale(1)" : "";
                 visible = sent;
                 page = data;
                 painter.transferFromImageBitmap(data.bitmap);

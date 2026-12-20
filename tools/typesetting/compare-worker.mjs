@@ -45,6 +45,9 @@ export function compareWorker(job, root, resolve) {
         for (let i = result.first; i <= result.last; i++) {
             const sheet = run({ page: i });
             assert.equal(sheet.number, i);
+            assert.equal(sheet.monochrome, native.monochrome);
+            const bleed = (job.trim.bleedInches ?? 0) * 72;
+            assert.deepEqual(sheet.page.contentOffset, [i % 2 ? bleed : 0, bleed]);
             assert.deepEqual(sheet.page, native.pages[i]);
             assert.deepEqual(sheet.matrices, native.imageMatrices[i]);
             for (const [key, path] of Object.entries(sheet.paths)) assert.equal(path, native.paths[key]);

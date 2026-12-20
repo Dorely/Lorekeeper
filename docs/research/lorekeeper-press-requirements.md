@@ -51,7 +51,9 @@ assertion was removed or relaxed.
 
 The case `document_styles_and_leading_blank_lines_survive_pdf_encoding`
 checks supplied type, empty paragraphs, spaces at line edges, hard breaks and
-the PDF text matrices. See the [comparison](../evidence/interactive-typesetting.md)
+the PDF text matrices. The case `print_full_bleed_uses_vendor_leaf_and_trim_boxes`
+compares the resolved sheet offset, trim box, text and image transforms
+with the print PDF. See the [comparison](../evidence/interactive-typesetting.md)
 for the separate screen and print boundaries.
 
 ## Requirements matrix

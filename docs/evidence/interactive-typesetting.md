@@ -308,3 +308,38 @@ Poppler and MuPDF checks also confirmed line breaks, the mixed faces and
 inter-paragraph space on the opening pages. This establishes matching
 geometry for that request. It makes no claim about display smoothing,
 print color conversion, or other revisions.
+
+## Paperback comparison
+
+The proof originally included bleed in the paper size while the PDF writer
+alone translated content and extended edge art. A 6 by 9 inch paperback
+with 0.125 inch bleed exposed a missing 9 pt translation at the bottom
+of every leaf and at the left of even leaves. The shared resolved page
+now supplies both the offset and final art bounds. The paint and caret
+layers consume the same position.
+
+The [print fixture](../../tools/typesetting/prepare.mjs) uses the checked-in
+KDP black-and-white profile, wrapped art, a full-bleed figure and a spread.
+The browser worker matched 32 more chapter pages as leading paragraphs
+and longer text were inserted and reversed, bringing the comparison to
+122 chapter pages across four cases. Rendered the identical print input
+with the native executable before and after moving sheet placement into
+resolution. Both the 24-page interior and the full-wrap cover matched
+byte for byte. In the browser and Poppler, the red test image was gray,
+text wrapped around the same frame on page 9 and page 14 had no white rim.
+
+In a disposable development profile, selected a draft black-and-white
+paperback in Editor. Inserted two returns above the first line of the long
+chapter, typed a new opening in the first paragraph and italicized it.
+The caret and selection remained visible on the grayscale sheet. Turned
+to the facing side and back, saved and prepared the local package. Both
+the interior and the cover passed the app's validation. The in-app PDF
+preview preserved the opening, blank paragraph and mixed faces.
+
+Replayed the saved production request through the shipped Wasm module
+and compared the 298-page interior with MuPDF. For pages 4 through 298,
+the physical boxes, alternating translations and all 403,498 glyph
+positions across 8,234 lines and page labels matched at serialized
+precision. These counts are specific to the synthetic draft. No files
+were submitted to a printer. Grayscale display approximates the output
+intent. Proofs cannot predict printer color or rasterization.

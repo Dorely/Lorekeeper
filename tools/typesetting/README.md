@@ -30,14 +30,16 @@ node prepare.mjs
 The benchmark uses a persistent native child and a Node worker running the
 browser's Wasm module. It asserts identical digests across runtimes and
 against fresh composition. The preparation script writes scratch jobs,
-snapshots and PDFs for three repository fixtures and two edits under ignored
-`dist/`. It checks that the note and figure move and that recomposing the
-original job returns the original result.
+snapshots and PDFs for three repository fixtures, two edits and a
+black-and-white paperback under ignored `dist/`. It checks that the note and
+figure move, that recomposing the original job returns the original result,
+and that full-bleed art covers the physical sheet.
 [Worker conformance](compare-worker.mjs) compares the app adapter against
 fresh native composition for leading blanks, initial text in an empty chapter,
 mark changes, wrapping, paragraph sizing and undoing edits. The
 comparison includes all resolved chapter page data, outlines and image
-matrices. Both commands use only synthetic data.
+matrices, including the offset on each binding side. Both commands use
+only synthetic data.
 
 With authorization for manual checks, run `node serve.mjs`. Open
 [the study](http://127.0.0.1:47631/) on the same computer. Stop with Ctrl+C
@@ -52,6 +54,7 @@ list of local assets. It has no draft endpoint.
 | `/proof?sample=rich#p2` | Inspect the table, note marker and linked footnote. |
 | `/proof?sample=book#p11` | Inspect the wrapped figure, rule, links, mixed text, generated matter and page breaks. |
 | `/proof?sample=custom#p11` | Inspect the same styles with a declared project face. The red square is the conformance fixture's single pixel. |
+| `/proof?sample=print#p9` | Compare the wrapped figure and mixed faces to the matching PDF. Check page 14 for full bleed and pages 18 and 19 for the spread. |
 
 ## Boundaries
 

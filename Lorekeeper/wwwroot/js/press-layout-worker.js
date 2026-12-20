@@ -31,14 +31,15 @@ async function image(id) {
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function caretRows(page) {
     const rows = [];
+    const [dx, dy] = page.contentOffset;
     page.layout.lines.forEach((line, index) => {
         const { semanticId: id, sourceStartUtf16: start, sourceEndUtf16: end, size } = line;
         if (!id || start == null || end == null || line.rotationDegrees) return;
-        const stops = [0, line.x];
+        const stops = [0, line.x + dx];
         for (const run of page.lines[index]) {
             // Pen advances define insertion positions. Combining glyphs
             // can have independent drawing offsets in the same cluster.
-            let pen = run.x;
+            let pen = run.x + dx;
             for (let i = 0; i < run.glyphs.length; ) {
                 const g = run.glyphs[i];
                 const origin = pen;
@@ -54,7 +55,7 @@ function caretRows(page) {
                 stops.push(Math.min(g.end, end - start), pen);
             }
         }
-        rows.push({ id, start, end, size, y: page.height - line.y, stops: new Float32Array(stops) });
+        rows.push({ id, start, end, size, y: page.height - line.y - dy, stops: new Float32Array(stops) });
     });
     return rows;
 }

@@ -17,7 +17,7 @@ const assets = new Map([
     ["/draw.mjs", ["text/javascript", () => readFileSync("../../Lorekeeper/wwwroot/js/press-draw.js")]],
     ["/proof.mjs", ["text/javascript", () => readFileSync("proof.mjs")]],
     ["/pixel.png", ["image/png", readFileSync("dist/pixel.png")]],
-    ...["rich", "book", "custom"].flatMap((name) => [
+    ...["rich", "book", "custom", "print"].flatMap((name) => [
         ["/" + name + ".pdf", ["application/pdf", readFileSync("dist/" + name + ".pdf")]],
         ["/" + name + ".json", ["application/json", readFileSync("dist/" + name + ".json")]],
     ]),
