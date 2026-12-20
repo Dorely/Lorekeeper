@@ -229,16 +229,11 @@ fn process(cmd: Command) -> Result<Sheet, String> {
 }
 
 impl Book {
-    // Reuse the page only when a whole, measured paragraph still occupies
-    // exactly the same vertical slots. Rewrap with the real compositor.
-    // Every other edit, including a changed line count, goes through the book.
+    // Rewrap with the real compositor. A paragraph may cross pages, but
+    // every line must still occupy its previous vertical slot. Otherwise
+    // let full pagination handle widows, orphans and all later content.
     fn update_paragraph(&mut self, chapter: usize, index: usize, block: Value) -> bool {
-        let Some(page) = self.pages.get_mut(index) else {
-            return false;
-        };
         if !(self.first..=self.last).contains(&index)
-            || !page.images.is_empty()
-            || !page.shapes.is_empty()
             || block["type"] != "Paragraph"
             || block["styleRole"] != "body"
             || !super::is_prose(&block)
@@ -258,19 +253,42 @@ impl Book {
             {
                 return false;
             }
-            let Some(start) = page
-                .lines
-                .iter()
-                .position(|l| l.semantic_id.as_deref() == Some(id))
-            else {
-                return false;
+            // Look only at contiguous leaves of the active chapter. Running
+            // matter and labels are outside the paragraph's measurements.
+            let contains = |i: usize| {
+                self.pages.get(i).is_some_and(|page| {
+                    page.lines
+                        .iter()
+                        .any(|line| line.semantic_id.as_deref() == Some(id))
+                })
             };
-            let Some(current) = page.lines.get_mut(start..start + entry.lines.len()) else {
+            if !contains(index) {
                 return false;
-            };
-            if current
+            }
+            let (mut first, mut last) = (index, index);
+            while first > self.first && contains(first - 1) {
+                first -= 1;
+            }
+            while last < self.last && contains(last + 1) {
+                last += 1;
+            }
+            let leaves = &mut self.pages[first..=last];
+            if leaves
                 .iter()
-                .any(|line| line.semantic_id.as_deref() != Some(id))
+                .any(|p| !p.images.is_empty() || !p.shapes.is_empty())
+            {
+                return false;
+            }
+            let current = leaves
+                .iter_mut()
+                .flat_map(|p| &mut p.lines)
+                .filter(|line| line.semantic_id.as_deref() == Some(id))
+                .collect::<Vec<_>>();
+            if current.len() != entry.lines.len()
+                || current.iter().zip(&entry.lines).any(|(line, measured)| {
+                    line.source_start_utf16 != measured.source_start_utf16
+                        || line.source_end_utf16 != measured.source_end_utf16
+                })
             {
                 return false;
             }
@@ -306,7 +324,7 @@ impl Book {
             {
                 return false;
             }
-            for (line, new) in current.iter_mut().zip(&entry.lines) {
+            for (line, new) in current.into_iter().zip(&entry.lines) {
                 line.text.clone_from(&new.text);
                 line.runs.clone_from(&new.runs);
                 line.x = new.x;

@@ -374,3 +374,57 @@ the end of the chapter. It produced 233 matching page updates. Median
 application time was 9.7 ms, p95 30.2 ms, maximum 132.2 ms. The five
 updates over 50 ms all occurred during the page-crossing edit. That run
 used a different input cadence and document from the earlier digital run.
+
+### Editing across a page break
+
+Previously, an edit to a paragraph continued on the next page required
+repeating book placement even with unchanged line count and metrics.
+The worker can now retain the baselines across a contiguous run of pages.
+A change to the number of lines, relevant style, heights or baseline
+offsets still goes through the whole book. Pages with images or shapes
+are excluded from reuse.
+
+Added a multi-page paragraph to the isolated project-font case. Changed
+the first and last lines with the caret initially on the other page and
+then added enough text to move lines to another page. The worker and
+fresh native composition matched on all 135 page comparisons. A second
+replay used the synthetic paperback with an expanded opening (300 pages).
+On pages 6 and 299 inserted and deleted 58 characters one at a time.
+Compared the earlier full pagination path with the updated worker on
+each edit, checked both ends every fourth character and revisited the
+whole chapter. All 646 responses matched, including paths and positions.
+
+With the same Node timing method and the test suites idle, replacing
+one character in the split paragraph and reversing it took a median
+4.8–4.9 ms on the previous build and 1.83 ms with reuse on page 6.
+For page 299 the corresponding medians were 3.85–3.96 ms and 0.89 ms.
+
+Recreated the same starting revision in a second local draft and repeated
+the rapid typing sequence after the build and test processes finished.
+Both runs used two leading Returns, mixed ordinary and italic text, a
+hard break, a page turn, typing into the paragraph crossing onto page 6,
+the next paragraph, then the end of the chapter. Excluded setup and
+navigation before the first Return. A matching update may contain several
+keystrokes. Counts vary with coalescing. These are local samples, in ms.
+
+| Measurement | Samples | Median | p95 | Maximum |
+|---|---:|---:|---:|---:|
+| Styled page and caret applied | 260 | 7.45 | 23.2 | 40.8 |
+| Next animation-frame callback | 260 | 22.5 | 34.7 | 52.1 |
+| Save acknowledgment in Debug | 5 | 308.4 | 393.5 | 393.5 |
+
+No applied page exceeded 50 ms on the repeat. The 16 ms feedback target
+remains open. A frame callback measures scheduling. It cannot measure
+physical display latency. Other systems may differ.
+
+The local package passed interior and cover validation. Replayed the two
+insertions and 363 characters in the worker using the saved marks and
+aligning generated block IDs between drafts. Compared the resulting
+295 edited-chapter pages with a fresh load of the saved request. The
+pages, matrices and 140 used outlines matched. Reopened the app editor
+and checked pages 6 and 299 against Poppler at 108 dpi. Across both
+chapters of the final PDF (pages 4 through 299), all 403,865 glyph
+positions across 8,245 lines and labels matched at serialized precision.
+All 144 distinct face and glyph pairs matched the embedded subset shapes.
+The last sheet was blank padding. The three opening pages were outside
+the chapter comparison.

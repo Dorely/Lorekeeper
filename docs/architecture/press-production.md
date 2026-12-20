@@ -89,10 +89,14 @@ revisits the whole book, including earlier contents and running matter.
 Within one font and style context it can reuse the measured lines of an
 unchanged text block while reevaluating vertical gaps, note reservations,
 widows and orphans. Wrapped images require fresh measurement. A single
-ordinary body paragraph contained on the active page can retain its line
-positions when its presentation, line count, heights and baseline offsets
-are unchanged. The compositor still rewraps that paragraph. Other changes
-repeat book placement, including page order, labels and destinations.
+body paragraph can retain its baseline positions across consecutive pages
+of the current chapter. Its cached source ranges must cover the same lines,
+its presentation must be unchanged and the affected pages must be free of
+images and shapes. The compositor rewraps the paragraph and replaces its
+lines together only if their count, sizes and baseline offsets still match.
+Other changes repeat book placement, including page order, labels and
+destinations.
+
 The worker cannot publish files. Export still requires a fresh,
 fenced native render. Closing the view drops the worker and all reuse state.
 No project format change or rollback conversion is needed.

@@ -117,6 +117,27 @@ export function compareWorker(job, root, resolve) {
             });
             compare(result);
         }
+        // A single paragraph can span several pages. Edit its first and
+        // last lines while focused on the other end, then force a reflow.
+        const middle = "One short line.\n".repeat(90);
+        for (const [first, last, focusEnd] of [
+            ["First", "Last", true],
+            ["Early", "Last", false],
+            ["Early", "Late", true],
+            ["Early", "A longer ending. ".repeat(30), false],
+        ]) {
+            const value = first + "\n" + middle + last;
+            const revised = { ...draft, content: [text(value)] };
+            chapter.blocks[0] = revised;
+            result = run({
+                page: result.number,
+                focus: [draft.id, focusEnd ? value.length : 0],
+                change: { start: 0, remove: 1, blocks: [revised] },
+            });
+            assert(result.last - result.first >= 2);
+            assert.equal(result.number, focusEnd ? result.last : result.first);
+            compare(result);
+        }
     }
     console.log("Matched", compared, "chapter pages before, during and after reflow.");
 }
