@@ -343,3 +343,34 @@ positions across 8,234 lines and page labels matched at serialized
 precision. These counts are specific to the synthetic draft. No files
 were submitted to a printer. Grayscale display approximates the output
 intent. Proofs cannot predict printer color or rasterization.
+
+### Font outlines and timing
+
+The worker already kept decoded paths but requested the same outlines
+on every edit. It now receives each outline once per font scope. The
+[comparison](../../tools/typesetting/compare-worker.mjs) fails on a
+duplicate, missing or changed outline, including after a new book opens.
+
+Checked the two 298-page documents above with MuPDF text traces and
+FontTools. Matched each chapter glyph's face, size and physical origin to
+the worker, taking the binding offset into account. Compared the embedded
+subset glyph to its source by units per em, contour endpoints, coordinates
+and on-curve flags. All seven faces matched. The reading PDF used 136
+distinct face and glyph pairs, the paperback 138. Including MuPDF's
+coordinate transform, the maximum difference in position or size was
+less than 0.00004 pt. Neither document had rotated chapter text.
+
+In Node, alternated the original and optimized Wasm builds against the
+same saved paperback. Replaced one character and restored it, throwing
+away 20 warmup requests and measuring the next 150 per case per build
+in each order. Median request through decoded response on page 5 fell
+from 2.2 to 0.76 ms. On page 6 it went from 2.3 to 1.8 ms. The responses
+previously repeated 117 and 43 outlines respectively. These times exclude
+input handling, drawing and presentation.
+
+A separate rapid typing run in the development app included the opening,
+a hard break, a dense page, a paragraph crossing a page boundary and
+the end of the chapter. It produced 233 matching page updates. Median
+application time was 9.7 ms, p95 30.2 ms, maximum 132.2 ms. The five
+updates over 50 ms all occurred during the page-crossing edit. That run
+used a different input cadence and document from the earlier digital run.

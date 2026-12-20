@@ -8,6 +8,7 @@ const module = new WebAssembly.Module(
 
 export function compareWorker(job, root, resolve) {
     const wasm = new WebAssembly.Instance(module).exports;
+    const outlines = new Map();
     function stage(bytes) {
         const address = wasm.reserve(bytes.length);
         new Uint8Array(wasm.memory.buffer, address, bytes.length).set(bytes);
@@ -17,6 +18,11 @@ export function compareWorker(job, root, resolve) {
         const address = wasm.execute();
         const result = JSON.parse(Buffer.from(wasm.memory.buffer, address, wasm.length()));
         assert.equal(result.error, undefined);
+        if (command.request) outlines.clear();
+        for (const [key, path] of Object.entries(result.paths)) {
+            assert(!outlines.has(key), "Duplicate outline in this book");
+            outlines.set(key, path);
+        }
         return result;
     }
     function open(emptyBlockId) {
@@ -50,7 +56,14 @@ export function compareWorker(job, root, resolve) {
             assert.deepEqual(sheet.page.contentOffset, [i % 2 ? bleed : 0, bleed]);
             assert.deepEqual(sheet.page, native.pages[i]);
             assert.deepEqual(sheet.matrices, native.imageMatrices[i]);
-            for (const [key, path] of Object.entries(sheet.paths)) assert.equal(path, native.paths[key]);
+            for (const run of [...sheet.page.lines.flat(), sheet.page.label]) {
+                if (!run) continue;
+                for (const glyph of run.glyphs) {
+                    const key = run.face + "-" + glyph.id;
+                    assert(outlines.has(key), "Missing " + key);
+                    assert.equal(outlines.get(key), native.paths[key]);
+                }
+            }
             compared++;
         }
     }

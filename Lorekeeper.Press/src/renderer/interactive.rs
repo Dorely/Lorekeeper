@@ -77,6 +77,7 @@ struct Change {
 struct Book {
     request: RenderRequest,
     _scope: font::FontScope,
+    outlines: screen::PathStream,
     chapter_id: String,
     pages: Vec<LayoutPage>,
     first: usize,
@@ -121,6 +122,7 @@ fn process(cmd: Command) -> Result<Sheet, String> {
             *slot = Some(Book {
                 request,
                 _scope: scope,
+                outlines: screen::PathStream::default(),
                 chapter_id: cmd.chapter_id.ok_or("Missing chapter.")?,
                 pages: vec![],
                 first: 0,
@@ -316,7 +318,11 @@ impl Book {
         })
     }
 
-    fn view(&self, page: Option<usize>, focus: Option<(String, usize)>) -> Result<Sheet, String> {
+    fn view(
+        &mut self,
+        page: Option<usize>,
+        focus: Option<(String, usize)>,
+    ) -> Result<Sheet, String> {
         let mut index = page
             .unwrap_or(self.first)
             .clamp(self.first, self.last.max(self.first));
@@ -360,7 +366,7 @@ impl Book {
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Sheet {
             monochrome: self.request.monochrome_interior(),
-            paths: screen::paths([&page])?,
+            paths: self.outlines.additional([&page])?,
             page,
             matrices,
             number: index,

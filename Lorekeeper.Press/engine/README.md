@@ -144,3 +144,10 @@ Use `screen::paths` within the same font scope for 1000-unit vector paths
 and `resolved::image_matrix` for a unit image inside a clipped, rotated
 frame. A path key combines the serialized face name and source glyph ID,
 separated by a hyphen. Treat the paths as private job data.
+
+For an ordered, reliable stream to one screen, keep a
+`screen::PathStream` per font scope. Its `additional` method returns only
+outlines the consumer has not received. Retain each path at the consumer
+before discarding any superseded pages. Reset both sides if the consumer,
+book or font scope changes. A standalone snapshot uses `screen::paths` for
+the complete set.

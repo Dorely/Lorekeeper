@@ -53,7 +53,11 @@ The app bundles a release-optimized WebAssembly build of the same adapter
 as `press-runtime/editor.wasm`. The local host serves it through the verified
 runtime. A [dedicated worker](../../Lorekeeper/wwwroot/js/press-layout-worker.js)
 owns the font scope and book. It checks font and image bytes and sends a
-raster of the visible page and source coordinates to the client. The
+raster of the visible page and source coordinates to the client. Each
+book sends a given face and glyph outline to its worker once. The worker
+retains every received path before the client can discard a superseded
+page. Opening a book starts with a fresh worker and outline set. Native
+snapshots remain self-contained. The
 [canvas renderer](../../Lorekeeper/wwwroot/js/press-draw.js) consumes source
 outlines and the same placement matrices as PDF. Read uses the chapter
 preview request and retains its selectable browser trace.
