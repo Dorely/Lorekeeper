@@ -72,6 +72,12 @@ for (const [name, fixture] of [
         current.document = JSON.parse(readFileSync(press + "/fixtures/full-model-v13.json")).document;
         current.document.styles[0].definition.fontFamilyKey = "project:fixture";
     }
+    const sheet = JSON.parse(readFileSync("../../Lorekeeper/Fonts/manuscript-typography-v2.json"));
+    for (const rule of [sheet.body, sheet.blockquote]) {
+        rule.fontSizePoints = current.trim.bodyFontSizePoints;
+        rule.lineHeight = current.trim.bodyLineHeight;
+    }
+    current.document.typography = sheet;
     const blocks = current.document.sections[0].chapters[0].blocks;
     for (let i = 0; i < 18; i++)
         blocks.push({

@@ -22,7 +22,9 @@ In the development build, open **Editor → Edit** and choose **Manuscript**
 for free-flow writing or **Typeset** to edit prose directly on a Press page.
 Click a line to place the caret. Use the arrows beside the page number to turn
 pages and the minus and plus buttons to zoom. Both views share the same draft,
-Undo and autosave. Switch to Manuscript for structured content such as tables
+Undo and autosave. Empty chapter paragraphs now reserve space in the
+book, including before the first word. Recheck pagination when preparing
+a new PDF of an existing project. Switch to Manuscript for structured content such as tables
 and note references. Read still previews the selected chapter. Typeset uses
 the book around it, so generated matter can change the page number.
 

@@ -157,12 +157,12 @@ Repeat these on a synthetic draft in both modes, including correction of
 a missing glyph, and verify focus and selection after a page boundary.
 Keep Phase 4 on hold until these results support the choice.
 
-## Development app
+## First development build
 
-The [shipped adapter comparison](../../tools/typesetting/compare-worker.mjs)
+The [adapter comparison](../../tools/typesetting/compare-worker.mjs)
 runs the browser ABI on three synthetic v15 jobs derived from the chapter,
 rich-content and custom-font fixtures with a multi-page prose suffix.
-Fresh native composition and the persistent worker matched on all 50
+In the initial run native composition and the persistent worker matched on all 50
 chapter pages across the initial, changed and restored states. The
 comparison checks page counts, layout, resolved glyphs and labels, source
 ranges, used outlines and image matrices. The earlier PDF inspection above
@@ -203,3 +203,53 @@ single chapter in native Debug composition. Read shows a loading indicator
 during that step. Once the trace arrives, selectable text is available
 while the worker paints. The initial delay and the outstanding platform
 input checks above still need attention before extending the client.
+
+## Revisiting layout ownership
+
+The first development editor failed hands-on testing. A temporary unstyled
+line was visible between keypresses and layout completion, and the compositor
+skipped leading blank paragraphs. The frame timing above counted temporary
+feedback. It cannot establish stable, styled typing.
+
+Compared three paths on Windows in December 2026. The local Chromium 159
+probe used two 6 × 9 inch sheets with 0.75 inch padding, a 22 pt title,
+an empty opening paragraph, 12 pt Lora at 1.55 leading, mixed italics, a
+link, a ligature and a combining acute. Fonts came from the engine package.
+With the fonts ready, the second sheet recorded the first sheet's DOM
+measurements in points. Printed headlessly with header/footer disabled and
+checked the resulting objects and glyph origins with Poppler and MuPDF.
+
+1. **Browser printing.** The result had two 432 × 648 pt pages, tagged text,
+   embedded Lora faces and a working link. A 0.125 inch CSS bleed request
+   produced no BleedBox or TrimBox. The catalog lacked an output intent.
+   A baseline measured at 129.2813 pt using a zero-height inline marker
+   appeared at 129 pt. The PDF was version 1.4. This path alone did not
+   meet the existing physical profiles or the 0.001 pt placement tolerance.
+   [Electron's print options](https://www.electronjs.org/docs/latest/api/web-contents#contentsprinttopdfoptions)
+   do not expose the production color and inspection pipeline.
+2. **Shared pagination.** Use the document's own typography and the same
+   portable layout code in the browser and the native publication process.
+   The browser can edit without an export request. Native output still
+   recomposes a fenced revision and passes resolved pages to the PDF writer,
+   preserving the existing font, tagging, color, cover and preflight stages.
+   Free-flow writing remains a separate view.
+3. **Extracting browser geometry.** The two UTF-16 positions in “fi” produced
+   two partial rectangles and a single PDF ligature. The x and combining
+   acute shared the 117.2578–123.6328 pt rectangle but had separate glyph
+   origins. [Range geometry](https://www.w3.org/TR/cssom-view-1/#dom-range-getclientrects)
+   cannot supply source glyph IDs or a dependable placement for every mark.
+   Use resolved glyphs and image matrices at the PDF boundary. Passing DOM
+   rectangles alone would require another shaping pass.
+
+Keep the v7 writer. The typed stylesheet is a projection of the existing
+editor configuration. This change does not enable unrestricted CSS or a
+new authoring format. Geometry parity only applies to matching document
+revisions, page settings, fonts, assets and publication context. Display
+antialiasing, print color conversion and physical output can differ.
+
+The expanded [worker comparison](../../tools/typesetting/compare-worker.mjs)
+uses the document sheet and now also inserts and removes two leading blank
+paragraphs. The initial five-state run matched 80 chapter pages across the
+three fixtures. A separate native conformance case changes the body face,
+italic setting and paragraph spacing, checks the two blank baselines and
+hard-break offsets and compares the encoded PDF origins.

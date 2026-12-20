@@ -12,7 +12,7 @@ owns book conventions, product admission, cover calculations, packaging and
 the two archived paperback examples. The [Phase 2 record](../decisions/0005-independent-press.md)
 separates the technical output checks from publication claims.
 
-The Lorekeeper Press 2.3.0 adapter targets English/Latin, left-to-right paperback and
+The Lorekeeper Press 2.4.0 adapter targets English/Latin, left-to-right paperback and
 hardcover interiors, product-specific cover surfaces, and tagged Digital PDF
 books with front cover page one. Physical print jobs resolve through the
 checked-in registry `2026.10.1`; digital output uses
@@ -48,6 +48,11 @@ After the in-flow illustration test exposed that the initial full-model fixture
 omitted the protocol's anchor position, alignment, and page-break fields, those
 fields were added explicitly as a requirements correction. No conformance
 assertion was removed or relaxed.
+
+The case `document_styles_and_leading_blank_lines_survive_pdf_encoding`
+checks supplied type, empty paragraph geometry, hard-break ranges and
+the PDF text matrices. See the [comparison](../evidence/interactive-typesetting.md)
+for the separate screen and print boundaries.
 
 ## Requirements matrix
 

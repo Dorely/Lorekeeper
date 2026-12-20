@@ -29,7 +29,7 @@ fn describe_exposes_the_owned_versioned_capability_contract() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("describe JSON");
 
     assert_eq!(value["protocolVersion"], 15);
-    assert_eq!(value["rendererVersion"], "2.3.0");
+    assert_eq!(value["rendererVersion"], "2.4.0");
     assert_eq!(value["engineVersion"], press_engine::VERSION);
     assert_eq!(
         value["profiles"],
@@ -44,6 +44,7 @@ fn describe_exposes_the_owned_versioned_capability_contract() {
         ])
     );
     assert_eq!(value["machineRuntimeDependencies"], json!([]));
+    assert_eq!(value["capabilities"]["documentTypography"], true);
     assert_eq!(value["capabilities"]["designedPages"], true);
     assert_eq!(value["capabilities"]["flowFigures"], true);
     assert_eq!(value["capabilities"]["digitalBookPdf"], true);
@@ -166,6 +167,59 @@ fn compare_positions(book: &Value, path: &Path) {
             assert!((x - a).abs() <= 0.001 && (y - b).abs() <= 0.001);
         }
     }
+}
+
+#[test]
+fn document_styles_and_leading_blank_lines_survive_pdf_encoding() {
+    let mut job =
+        PreparedJob::from_fixture_with_profile("full-model-v13.json", "generic-digital-pdf-v1");
+    job.request["protocolVersion"] = json!(15);
+    let mut sheet: Value = serde_json::from_str(include_str!(
+        "../../Lorekeeper/Fonts/manuscript-typography-v2.json"
+    ))
+    .unwrap();
+    sheet["body"]["fontFamilyKey"] = json!("mono");
+    sheet["body"]["italic"] = json!(true);
+    sheet["body"]["fontSizePoints"] = json!(11);
+    sheet["body"]["lineHeight"] = json!(1.45);
+    sheet["body"]["spaceAfterPoints"] = json!(3.25);
+    job.request["document"]["typography"] = sheet;
+    let chapter = &mut job.request["document"]["sections"][0]["chapters"][0];
+    chapter["includeHeading"] = json!(false);
+    let blocks = chapter["blocks"].as_array_mut().unwrap();
+    blocks.splice(0..0,[
+        json!({"id":"space1","type":"Paragraph","content":[]}),
+        json!({"id":"space2","type":"Paragraph","content":[]}),
+        json!({"id":"intro","type":"Paragraph","content":[{"type":"Text","text":"Opening\n\nAgain","marks":[]}]}),
+    ]);
+    job.write_request();
+    let book = proof(&job);
+    let lines = book["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["layout"]["lines"].as_array().unwrap())
+        .filter(|l| {
+            matches!(
+                l["semanticId"].as_str(),
+                Some("space1" | "space2" | "intro")
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 5);
+    for (line, (start, end)) in lines.iter().zip([(0, 0), (0, 0), (0, 7), (8, 8), (9, 14)]) {
+        assert_eq!(line["sourceStartUtf16"], start);
+        assert_eq!(line["sourceEndUtf16"], end);
+    }
+    for i in 0..4 {
+        let step = 11.0 * 1.45 + if i < 2 { 3.25 } else { 0.0 };
+        let advance = lines[i]["y"].as_f64().unwrap() - lines[i + 1]["y"].as_f64().unwrap();
+        assert!((advance - step).abs() < 0.001, "baseline advance {advance}");
+    }
+    assert_eq!(lines[2]["runs"][0]["face"], "MonoItalic");
+    let output = job.render();
+    assert!(output.status.success(), "{}", stderr(&output));
+    compare_positions(&book, &job.artifact(&response(&output), "book-pdf"));
 }
 
 #[test]
@@ -658,7 +712,7 @@ fn kdp_fixture_renders_pdf_17_with_complete_semantic_evidence() {
     );
     let response = response(&output);
     assert_eq!(response["protocolVersion"], 15);
-    assert_eq!(response["rendererVersion"], "2.3.0");
+    assert_eq!(response["rendererVersion"], "2.4.0");
     assert_eq!(response["status"], "completed");
     assert_eq!(response["evidence"]["validationStatus"], "validated");
     assert_eq!(response["evidence"]["pdfVersion"], "1.7");

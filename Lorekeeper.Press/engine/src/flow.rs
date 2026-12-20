@@ -183,9 +183,9 @@ fn wrap_interruptible(
     let paragraph_count = text.split('\n').count();
     let mut paragraph_offset = 0usize;
     for (paragraph_index, paragraph) in text.split('\n').enumerate() {
-        if paragraph.is_empty() {
-            lines.push((String::new(), paragraph_index + 1 < paragraph_count));
-            paragraph_offset = paragraph_offset.saturating_add(1);
+        if paragraph.trim().is_empty() {
+            lines.push((paragraph.to_owned(), paragraph_index + 1 < paragraph_count));
+            paragraph_offset = paragraph_offset.saturating_add(paragraph.len() + 1);
             continue;
         }
 
@@ -288,9 +288,8 @@ pub fn append_styled_runs_with_gap(
     language: Option<&str>,
     previous_space_after: f32,
 ) -> usize {
-    if text.is_empty() {
-        return pages.len().max(1);
-    }
+    // An authored empty paragraph still has a baseline. The wrapper emits
+    // one empty line for it, just as it does between two hard breaks.
     let default_x = trim.margin_inches * 72.0 + style.indent;
     let default_width =
         (trim.width_inches - 2.0 * trim.margin_inches) * 72.0 - style.indent - style.right_indent;

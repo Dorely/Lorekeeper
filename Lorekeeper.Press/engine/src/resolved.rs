@@ -78,6 +78,9 @@ impl Page {
 }
 
 pub fn resolve_line(line: &LayoutLine) -> Result<Vec<Run>, Diagnostic> {
+    if line.text.is_empty() && line.runs.is_empty() {
+        return Ok(Vec::new());
+    }
     if line.runs.is_empty() {
         return Ok(vec![font::place(
             FontFace::SerifRegular,

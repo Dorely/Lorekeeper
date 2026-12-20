@@ -32,11 +32,24 @@ export function compareWorker(job, root, resolve) {
     const original = chapter.blocks[start];
     const longer = structuredClone(original);
     longer.content[0].text += " The harbour lamps came on at dusk.".repeat(100);
+    const leading = ["blank1", "blank2"].map((id) => ({ id, type: "Paragraph", styleRole: "body", content: [] }));
     let compared = 0;
-    for (const block of [null, longer, original]) {
-        if (block) chapter.blocks[start] = block;
+    for (const change of [
+        null,
+        { start: 0, remove: 0, blocks: leading },
+        { start: 0, remove: 2, blocks: [] },
+        { start, remove: 1, blocks: [longer] },
+        { start, remove: 1, blocks: [original] },
+    ]) {
+        if (change) chapter.blocks.splice(change.start, change.remove, ...change.blocks);
         const native = resolve(job);
-        const result = block ? run({ change: { start, remove: 1, blocks: [block] } }) : open();
+        const result = change ? run({ change }) : open();
+        if (change?.blocks === leading) {
+            const first = run({ focus: ["blank1", 0] });
+            const blanks = first.page.layout.lines.filter((l) => ["blank1", "blank2"].includes(l.semanticId));
+            assert.equal(blanks.length, 2);
+            assert(blanks[0].y > blanks[1].y);
+        }
         assert.equal(result.count, native.pages.length);
         for (let i = result.first; i <= result.last; i++) {
             const sheet = run({ page: i });

@@ -7,6 +7,7 @@ namespace Lorekeeper.Fonts;
 public interface ITypographyDefaultsService
 {
     TypographyDefaults Defaults { get; }
+    TypographyDefaults CreateDocumentStyles(double bodySize, double lineHeight);
     EditorTypographyConfiguration CreateEditorConfiguration(ProjectPageSetup pageSetup);
 }
 
@@ -31,29 +32,31 @@ public sealed class TypographyDefaultsService : ITypographyDefaultsService
 
     public TypographyDefaults Defaults { get; }
 
-    public EditorTypographyConfiguration CreateEditorConfiguration(ProjectPageSetup pageSetup) =>
-        new(
-            Defaults.SchemaVersion,
-            Defaults.FontFamilyKeys,
-            Defaults.Body with
-            {
-                FontSizePoints = pageSetup.BodyFontSizePoints,
-                LineHeight = pageSetup.BodyLineHeight,
-            },
-            Defaults.ChapterHeading,
-            Defaults.Headings,
-            Defaults.Blockquote with
-            {
-                FontSizePoints = pageSetup.BodyFontSizePoints,
-                LineHeight = pageSetup.BodyLineHeight,
-            },
-            Defaults.ListItem,
-            Defaults.SceneBreak,
-            Defaults.Caption,
-            Defaults.Figure,
-            Defaults.Inline,
+    public TypographyDefaults CreateDocumentStyles(double bodySize, double lineHeight) =>
+        Defaults with
+        {
+            Body = Defaults.Body with { FontSizePoints = bodySize, LineHeight = lineHeight },
+            Blockquote = Defaults.Blockquote with { FontSizePoints = bodySize, LineHeight = lineHeight },
+        };
+
+    public EditorTypographyConfiguration CreateEditorConfiguration(ProjectPageSetup pageSetup)
+    {
+        var sheet = CreateDocumentStyles(pageSetup.BodyFontSizePoints, pageSetup.BodyLineHeight);
+        return new(
+            sheet.SchemaVersion,
+            sheet.FontFamilyKeys,
+            sheet.Body,
+            sheet.ChapterHeading,
+            sheet.Headings,
+            sheet.Blockquote,
+            sheet.ListItem,
+            sheet.SceneBreak,
+            sheet.Caption,
+            sheet.Figure,
+            sheet.Inline,
             pageSetup.Revision,
             TextAreaHeightToWidth(pageSetup));
+    }
 
     // The editor sizes Figure frames against its own line width, so it needs the page text
     // area's shape rather than its physical size.

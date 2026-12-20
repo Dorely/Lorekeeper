@@ -158,6 +158,7 @@ public sealed class ChapterPreviewService(
     IPublicationEffectiveConfigurationResolver effectiveConfigurations,
     IPublishService publications,
     ICitationFormatter citationFormatter,
+    ITypographyDefaultsService typography,
     IOptions<PublicationPressOptions> options) : IChapterPreviewService
 {
     private static readonly ConcurrentDictionary<string, ChapterPreviewResult> Cache = new(StringComparer.Ordinal);
@@ -604,6 +605,7 @@ public sealed class ChapterPreviewService(
                     numberActs = profile.NumberActs,
                     numberChapters = profile.NumberChapters,
                     sections,
+                    typography = typography.CreateDocumentStyles(profile.BodyFontSizePoints, profile.BodyLineHeight),
                     styles = styles.Select(style => new
                     {
                         style.Name,

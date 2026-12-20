@@ -29,7 +29,7 @@ and controls multi-artifact publication. Its checks supplement the managed
 publication and geometry services below. In this chapter, references to Press
 enforcing book or product rules mean this adapter.
 
-The adapter pins [press-engine 1.1.0](../../Lorekeeper.Press/engine/Cargo.toml).
+The adapter pins [press-engine 1.2.0](../../Lorekeeper.Press/engine/Cargo.toml).
 The engine has no print registry or application dependency. Its
 [standalone CLI and library](../../Lorekeeper.Press/engine/README.md) accept
 flow job v1. The adapter supplies richer composed pages directly in Rust.
@@ -38,7 +38,7 @@ and inspection. The standalone CLI has no role in the app's process launch.
 See the [extraction record](../decisions/0005-independent-press.md) for
 contract limits, output changes and verification.
 
-Adapter 2.3.0 adds an experimental local command `resolve --job-root <root>`.
+Adapter 2.4.0 includes the experimental local command `resolve --job-root <root>`.
 It uses the render job's input, validation and whole-book composition through
 the final cover and link adjustments. It emits private manuscript data on
 stdout. Never log or publish it. The `resolved-book-v1` snapshot contains the
@@ -275,8 +275,16 @@ Scope-specific staging, containment, cancellation, inspection, and atomic
 promotion retain the same limits as complete rendering. Interior scope does not
 load or validate cover content. Cover scope does not paginate the manuscript and
 uses only declared cover assets/fonts plus its trusted page-count dependency.
-The versioned `assets/manuscript-typography-v2.json` contract is embedded by
-both Press and the application. It owns bundled family aliases and default
+The [editor stylesheet](../../Lorekeeper/Fonts/manuscript-typography-v2.json)
+belongs to Lorekeeper. [TypographyDefaultsService](../../Lorekeeper/Fonts/TypographyDefaultsService.cs)
+applies effective page settings and supplies the same typed rules to the
+editor and to `document.typography` in book, pagination and chapter requests.
+The app requires the `documentTypography` capability. This additive v15 field
+is scoped to one composition, including all footnote passes. Malformed
+sheets and inconsistent body metrics fail before placement. For older jobs
+without the field, the adapter reads the embedded compatibility sheet and
+the job's trim settings. The independent engine has no Lorekeeper stylesheet.
+The versioned rules include bundled family aliases and default
 metrics for body text, heading levels 1-6, captions, lists, scene breaks, and
 inline marks. Version 2 also owns inset-quotation text/rule colors and rule/gap
 geometry plus ordinary and overlay-caption paint. Page setup supplies the
@@ -298,6 +306,13 @@ Press-resolved face, color, run language, line language,
 artifact/light-text state, semantic decoration IDs, paint order, and a
 face-metric baseline offset so Read reproduces the authoritative layout without
 reconstructing typography from browser defaults.
+Empty chapter paragraphs and empty lines between hard breaks participate
+in flow with the actual style, baseline and zero-length source range. They
+need no replacement character, artificial glyph or PDF text alternative.
+This can move subsequent pages and affect cover dimensions. Existing
+artifacts remain immutable. Regenerate together under the current renderer
+version when preparing new output. For rollback use the complete previous
+application and runtime pair. No manuscript conversion is required.
 Block spacing collapses across adjacent semantic blocks. A flowing Figure's
 declared after-spacing participates in that same baseline calculation so the
 following prose enters and remains within the active float exclusion region.

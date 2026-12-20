@@ -1,4 +1,4 @@
-# Press engine 1.1.0
+# Press engine 1.2.0
 
 Press typesets English, left-to-right text and writes PDF offline. A flow job
 describes the pages the caller wants. The engine never inserts a title, cover,

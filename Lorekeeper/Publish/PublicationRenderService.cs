@@ -968,6 +968,7 @@ public sealed class PublicationRenderProcessor(
     IProjectFontService projectFonts,
     IPublicationPressRuntime pressRuntime,
     IPrintArtifactProfileRegistry printArtifactProfiles,
+    ITypographyDefaultsService typography,
     IOptions<PublicationPressOptions> options,
     IOptions<ProjectImageGenerationOptions>? imageOptions = null,
     ILogger<PublicationRenderProcessor>? logger = null) : IPublicationPaginationService
@@ -983,7 +984,7 @@ public sealed class PublicationRenderProcessor(
         IPublicationPressRuntime pressRuntime,
         IOptions<PublicationPressOptions> options)
         : this(database, publishing, editions, null!, covers, projectFonts, pressRuntime,
-            new PrintArtifactProfileRegistry(), options)
+            new PrintArtifactProfileRegistry(), new TypographyDefaultsService(), options)
     {
     }
 
@@ -2066,6 +2067,7 @@ public sealed class PublicationRenderProcessor(
                         item.Field,
                     }).ToArray(),
                 },
+                typography = typography.CreateDocumentStyles(document.Profile.BodyFontSizePoints, document.Profile.BodyLineHeight),
                 styles = document.NamedStyles.Select(style => new
                 {
                     style.Name,

@@ -267,6 +267,7 @@ public sealed class PublicationPressRuntime(
             var registryVersion = description.GetProperty("printArtifactProfileRegistryVersion").GetString() ?? string.Empty;
             var registryHash = description.GetProperty("printArtifactProfileRegistrySha256").GetString() ?? string.Empty;
             if (protocol != 15 || renderer.Length == 0 || profiles.Length == 0
+                || !description.GetProperty("capabilities").GetProperty("documentTypography").GetBoolean()
                 || registryVersion.Length == 0 || registryHash.Length != 64)
                 throw new InvalidDataException("The renderer capability contract is incomplete.");
             return new(

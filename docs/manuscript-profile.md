@@ -306,8 +306,8 @@ semantic inline effects and then explicit character style properties.
 Small caps set by a semantic mark remain enabled. Validate precedence
 against [current Press typography](../Lorekeeper.Press/src/renderer.rs)
 before freezing the contract. Preserve shared Book Text Style ownership.
-Lorekeeper supplies the effective edition context and Press resolves the
-same typed rules once for page display and PDF. Page dimensions, product
+Lorekeeper supplies the effective edition and typed stylesheet. The shared
+pagination layer applies those rules for both page display and PDF. Page dimensions, product
 policy, imported font files, design canvases and artwork remain outside CSS.
 
 | Current property | CSS spelling and values |

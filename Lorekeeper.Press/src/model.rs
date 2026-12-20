@@ -7,6 +7,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
+    pub document_typography: bool,
     pub designed_pages: bool,
     pub flow_figures: bool,
     pub digital_book_pdf: bool,
@@ -23,6 +24,7 @@ pub struct Capabilities {
 impl Capabilities {
     pub fn all() -> Self {
         Self {
+            document_typography: true,
             designed_pages: true,
             flow_figures: true,
             digital_book_pdf: true,

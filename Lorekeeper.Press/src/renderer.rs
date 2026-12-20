@@ -2492,6 +2492,12 @@ fn paginate_with_cancellation(
     job_root: Option<&Path>,
     tolerance: LayoutTolerance,
 ) -> RenderResult<LayoutDocument> {
+    let Some(_sheet) = typography::enter(&request.document, &request.trim) else {
+        return reject(
+            "PRESS_DOCUMENT_TYPOGRAPHY_INVALID",
+            "The document stylesheet is incomplete, invalid, or inconsistent with the page setup.",
+        );
+    };
     let mut plan = Arc::new(FootnotePlan::default());
     for _ in 0..64 {
         check_layout_cancellation(job_root)?;
@@ -3074,18 +3080,8 @@ fn paginate_once(
                         // page break reset collapsed gap
                         previous_space_after = 0.0;
                     }
-                    let gap_before = if text.trim().is_empty()
-                        && !block_type.eq_ignore_ascii_case("SceneBreak")
-                    {
-                        0.0
-                    } else {
-                        previous_space_after
-                    };
-                    let first_page = if text.trim().is_empty()
-                        && !block_type.eq_ignore_ascii_case("SceneBreak")
-                    {
-                        pages.len().max(1)
-                    } else {
+                    let gap_before = previous_space_after;
+                    let first_page = {
                         let language = block.get("language").and_then(Value::as_str);
                         if block_type.eq_ignore_ascii_case("ListItem") {
                             let content_runs = block_runs(document, &block, &style);
@@ -3323,7 +3319,8 @@ fn append_inline_illustration(
     let caption_line_height = caption_style.line_height.max(1.0);
     let caption_space_before = caption_style.space_before.max(0.0);
     let caption_space_after = caption_style.space_after.max(0.0);
-    let overlay = typography::defaults()
+    let sheet = typography::defaults();
+    let overlay = sheet
         .caption
         .overlay
         .as_ref()
@@ -3600,7 +3597,8 @@ fn add_overlay_caption_background(
     if caption_lines.is_empty() {
         return;
     }
-    let overlay = typography::defaults()
+    let sheet = typography::defaults();
+    let overlay = sheet
         .caption
         .overlay
         .as_ref()
@@ -5991,7 +5989,7 @@ impl BookStyles for BlockStyle {
                 .with_weight(defaults.font_weight, defaults.italic),
             font_weight: defaults.font_weight,
             small_caps: false,
-            space_before: 0.0,
+            space_before: defaults.space_before_points,
             space_after: defaults.space_after_points,
             semantic_role: LayoutSemanticRole::Paragraph,
         }
@@ -7665,7 +7663,8 @@ fn block_style(document: &Value, block: &Value, trim: &crate::model::Trim) -> Bl
                 .and_then(Value::as_u64)
                 .unwrap_or(2)
                 .clamp(1, 6) as u8;
-            let defaults = typography::heading(level);
+            let sheet = typography::defaults();
+            let defaults = &sheet.headings[&level.to_string()];
             style.size = defaults.font_size_points;
             style.line_height = defaults.line_height;
             style.keep_with_next = true;
@@ -7690,13 +7689,13 @@ fn block_style(document: &Value, block: &Value, trim: &crate::model::Trim) -> Bl
         }
         "blockquote" => {
             let defaults = &typography::defaults().blockquote;
-            style.size = trim.body_font_size_points;
-            style.line_height = trim.body_line_height;
+            style.size = defaults.font_size_points;
+            style.line_height = defaults.line_height;
             style.face = regular_face(font_family(&defaults.font_family_key))
                 .with_weight(defaults.font_weight, defaults.italic);
             style.font_weight = defaults.font_weight;
-            blockquote_left_indent_em = Some(defaults.left_indent_em);
-            style.indent = defaults.left_indent_em * style.size;
+            blockquote_left_indent_em = defaults.left_indent_em;
+            style.indent = defaults.left_indent_em.unwrap_or_default() * style.size;
             style.alignment = normalized_alignment(&defaults.text_align);
             style.space_before = defaults.space_before_points;
             style.space_after = defaults.space_after_points;
@@ -7729,16 +7728,16 @@ fn block_style(document: &Value, block: &Value, trim: &crate::model::Trim) -> Bl
     }
     if is_blockquote_role {
         let defaults = &typography::defaults().blockquote;
-        blockquote_left_indent_em = Some(defaults.left_indent_em);
-        style.size = trim.body_font_size_points;
-        style.line_height = trim.body_line_height;
+        blockquote_left_indent_em = defaults.left_indent_em;
+        style.size = defaults.font_size_points;
+        style.line_height = defaults.line_height;
         style.face = regular_face(font_family(&defaults.font_family_key))
             .with_weight(defaults.font_weight, defaults.italic);
         style.font_weight = defaults.font_weight;
         style.alignment = normalized_alignment(&defaults.text_align);
         style.space_before = defaults.space_before_points;
         style.space_after = defaults.space_after_points;
-        style.indent = defaults.left_indent_em * style.size;
+        style.indent = defaults.left_indent_em.unwrap_or_default() * style.size;
     }
     if style_role.eq_ignore_ascii_case("chapter-heading") {
         let defaults = &typography::defaults().chapter_heading;
@@ -7757,7 +7756,10 @@ fn block_style(document: &Value, block: &Value, trim: &crate::model::Trim) -> Bl
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find(|candidate| string(candidate, "semanticRole") == style_role)
+        .find(|candidate| {
+            !string(candidate, "kind").eq_ignore_ascii_case("Character")
+                && string(candidate, "semanticRole").eq_ignore_ascii_case(&style_role)
+        })
         .and_then(|candidate| candidate.get("definition"))
     {
         if let Some(size) = definition.get("fontSizePoints").and_then(Value::as_f64) {
@@ -7878,7 +7880,8 @@ fn block_style(document: &Value, block: &Value, trim: &crate::model::Trim) -> Bl
             .unwrap_or(style.page_break_before);
     }
     if let Some(left_indent_em) = blockquote_left_indent_em {
-        let decoration = typography::defaults()
+        let sheet = typography::defaults();
+        let decoration = sheet
             .blockquote
             .decoration
             .as_ref()
@@ -9718,7 +9721,8 @@ mod tests {
             "type": "ListItem",
             "content": [{ "text": source, "marks": [] }]
         });
-        let marker = typography::defaults().list_item.bullet.as_str();
+        let sheet = typography::defaults();
+        let marker = sheet.list_item.bullet.as_str();
 
         for alignment in ["left", "center", "right", "justify"] {
             let mut style = block_style(&Value::Null, &block, &trim);
