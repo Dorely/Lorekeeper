@@ -2827,9 +2827,10 @@ fn paginate_once(
                 }
                 let mut active_list_id: Option<String> = None;
                 let mut previous_space_after: f32 = 0.0;
-                for block in blocks.iter() {
+                let previous_order = semantic_order;
+                for (position, block) in blocks.iter().enumerate() {
                     check_layout_cancellation(job_root)?;
-                    semantic_order += 1;
+                    semantic_order = previous_order + position as i32 + 1;
                     // A flowing block can only append to the current leaf
                     // and new leaves. Avoid rescanning the book for every block.
                     let tail = pages.len().saturating_sub(1);
@@ -3167,6 +3168,7 @@ fn paginate_once(
                     let (first_page, style) = interactive::place_prose(
                         &mut pages,
                         chapter_ordinal,
+                        position,
                         block,
                         trim,
                         previous_space_after,
@@ -3212,7 +3214,7 @@ fn paginate_once(
                         &pages,
                         chapter_page_index,
                         &page_map[map_start..],
-                        semantic_order,
+                        previous_order,
                     );
                 }
                 pages.footnotes.extend(

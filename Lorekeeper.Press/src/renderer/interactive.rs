@@ -146,8 +146,9 @@ fn process(cmd: Command) -> Result<Sheet, String> {
                 .enumerate()
                 .find(|(_, c)| c["id"] == book.chapter_id)
                 .ok_or("This chapter is outside the current book.")?;
+            let ordinal = chapter_index + 1;
             if loading {
-                REUSE.with_borrow_mut(|cache| cache.editing = chapter_index + 1);
+                REUSE.with_borrow_mut(|cache| cache.editing = ordinal);
             }
             let blocks = chapter["blocks"]
                 .as_array_mut()
@@ -166,26 +167,32 @@ fn process(cmd: Command) -> Result<Sheet, String> {
                     .checked_add(edit.remove)
                     .filter(|end| *end <= blocks.len())
                     .ok_or("Chapter changed. Reopen Typeset.")?;
-                let single = edit.remove == 1
-                    && edit.blocks.len() == 1
-                    && blocks[edit.start]["id"] == edit.blocks[0]["id"];
+                // Keep one slot per input block. A single replacement can rewrap
+                // in place, but must vacate its old slot even when rewrap fails.
+                let rewrap = cmd.page.filter(|_| {
+                    edit.remove == 1
+                        && edit.blocks.len() == 1
+                        && blocks[edit.start]["id"] == edit.blocks[0]["id"]
+                });
+                if rewrap.is_none() {
+                    REUSE.with_borrow_mut(|cache| {
+                        if let Some(slots) = cache.prose.get_mut(&ordinal) {
+                            slots.resize_with(blocks.len(), Default::default);
+                            slots.splice(
+                                edit.start..end,
+                                std::iter::repeat_with(|| None).take(edit.blocks.len()),
+                            );
+                        }
+                    });
+                }
                 blocks.splice(edit.start..end, edit.blocks);
-                if single && let Some(page) = cmd.page {
+                if let Some(page) = rewrap {
                     let changed = blocks[edit.start].clone();
-                    if book.update_paragraph(chapter_index + 1, page, changed) {
+                    if book.update_paragraph(ordinal, edit.start, page, changed) {
                         return book.view(Some(page), cmd.focus);
                     }
                 }
             }
-            REUSE.with_borrow_mut(|cache| {
-                for entry in cache
-                    .prose
-                    .values_mut()
-                    .flat_map(|chapter| chapter.values_mut())
-                {
-                    entry.used = false;
-                }
-            });
             let mut layout = paginate_with_cancellation(
                 &book.request,
                 None,
@@ -199,11 +206,6 @@ fn process(cmd: Command) -> Result<Sheet, String> {
                     .map(|d| d.message.into_string())
                     .unwrap_or_else(|| "Press could not place this text.".into())
             })?;
-            REUSE.with_borrow_mut(|cache| {
-                for chapter in cache.prose.values_mut() {
-                    chapter.retain(|_, entry| entry.used);
-                }
-            });
             if layout.pages.is_empty() || !layout.toc_converged {
                 return Err("No stable pages yet. Continue editing in Manuscript.".into());
             }
@@ -247,29 +249,35 @@ impl Book {
     // Rewrap with the real compositor. A paragraph may cross pages, but
     // every line must still occupy its previous vertical slot. Otherwise
     // let full pagination handle widows, orphans and all later content.
-    fn update_paragraph(&mut self, chapter: usize, index: usize, block: Value) -> bool {
-        if !(self.first..=self.last).contains(&index)
-            || block["type"] != "Paragraph"
-            || block["styleRole"] != "body"
-            || !super::is_prose(&block)
-        {
-            return false;
-        }
+    fn update_paragraph(
+        &mut self,
+        chapter: usize,
+        position: usize,
+        index: usize,
+        block: Value,
+    ) -> bool {
         REUSE.with_borrow_mut(|cache| {
-            let Some(id) = block["id"].as_str() else {
-                return false;
-            };
-            let Some(entry) = cache
+            let Some(slot) = cache
                 .prose
                 .get_mut(&chapter)
-                .and_then(|entries| entries.get_mut(id))
+                .and_then(|slots| slots.get_mut(position))
             else {
                 return false;
             };
-            if ["type", "styleRole", "language", "paragraphPresentation"]
-                .iter()
-                .any(|&key| entry.block[key] != block[key])
+            let Some(mut entry) = slot.take() else {
+                return false;
+            };
+            if !(self.first..=self.last).contains(&index)
+                || block["type"] != "Paragraph"
+                || block["styleRole"] != "body"
+                || !super::is_prose(&block)
             {
+                return false;
+            }
+            let Some(id) = block["id"].as_str() else {
+                return false;
+            };
+            if entry.settings.each_ref() != rewrap_settings(&block) {
                 return false;
             }
             // Look only at contiguous leaves of the active chapter. Running
@@ -330,13 +338,13 @@ impl Book {
                 0.,
             );
             // A wrap can force repagination. Let it reuse the new lines.
-            entry.block = block;
             entry.style = style;
             entry.lines = measured
                 .pages
                 .into_iter()
                 .flat_map(|page| page.lines)
                 .collect();
+            let entry = slot.insert(entry);
             if entry.lines.len() != current.len()
                 || entry.lines.iter().zip(current.iter()).any(|(new, old)| {
                     new.size != old.size || new.baseline_offset_points != old.baseline_offset_points
@@ -425,7 +433,8 @@ thread_local! {
 #[derive(Default)]
 struct Reuse {
     editing: usize,
-    prose: BTreeMap<usize, BTreeMap<String, Measurement>>,
+    // Box measurements so a leading edit shifts only pointers.
+    prose: BTreeMap<usize, Vec<Option<Box<Measurement>>>>,
     chapters: BTreeMap<usize, FixedChapter>,
     contents: Vec<Contents>,
 }
@@ -448,37 +457,47 @@ struct Contents {
 // resolved style and measured lines before semantic ordering, footnotes,
 // headers and labels. A vertical shift needs placement but no new shaping.
 struct Measurement {
-    block: Value,
+    settings: [Value; 4],
     style: BlockStyle,
     lines: Vec<LayoutLine>,
-    used: bool,
+}
+
+// Only the in-place body paragraph path needs to compare presentation.
+// Keep these fields without retaining a second copy of the inline content.
+fn rewrap_settings(block: &Value) -> [&Value; 4] {
+    ["type", "styleRole", "language", "paragraphPresentation"].map(|key| &block[key])
 }
 
 pub(super) fn place_prose(
     pages: &mut FlowPages,
     chapter: usize,
+    position: usize,
     block: &Value,
     trim: &PageGeometry,
     previous_space_after: f32,
     place: impl FnOnce(&mut FlowPages) -> (usize, BlockStyle),
 ) -> (usize, BlockStyle) {
-    let Some(id) = block["id"].as_str() else {
-        return place(pages);
-    };
-    // An image can change the wrap measure for just some lines of this
-    // paragraph. Numbered atoms can also acquire new content from the book.
-    if pages.last().is_some_and(|page| !page.images.is_empty()) || !super::is_prose(block) {
-        return place(pages);
-    }
     REUSE.with_borrow_mut(|cache| {
-        let entries = cache.prose.entry(chapter).or_default();
-        if let Some(entry) = entries.get_mut(id)
-            && entry.block == *block
-        {
-            entry.used = true;
+        let slots = cache.prose.entry(chapter).or_default();
+        if slots.len() <= position {
+            slots.resize_with(position + 1, Default::default);
+        }
+        let slot = &mut slots[position];
+        // Image wrapping depends on earlier blocks. Numbered atoms can
+        // acquire new content from the book, so never cache those either.
+        if pages.last().is_some_and(|page| !page.images.is_empty()) {
+            *slot = None;
+            return place(pages);
+        }
+        // Only the active chapter can change. Its source and measurement
+        // slots receive the same splice, including replacements with reused IDs.
+        if let Some(entry) = slot {
             let gap = super::paragraph_gap(pages, &entry.style, previous_space_after);
             let first = place_measured_paragraph(pages, trim, &entry.style, gap, &entry.lines);
             return (first, entry.style.clone());
+        }
+        if !block["id"].is_string() || !super::is_prose(block) {
+            return place(pages);
         }
         let count = pages.len();
         let old_lines = pages.last().map_or(0, |page| page.lines.len());
@@ -489,15 +508,11 @@ pub(super) fn place_prose(
             .skip(old_lines)
             .cloned()
             .collect();
-        entries.insert(
-            id.to_owned(),
-            Measurement {
-                block: block.clone(),
-                style: style.clone(),
-                lines,
-                used: true,
-            },
-        );
+        *slot = Some(Box::new(Measurement {
+            settings: rewrap_settings(block).map(Value::clone),
+            style: style.clone(),
+            lines,
+        }));
         (first, style)
     })
 }
@@ -508,7 +523,7 @@ pub(super) fn remember(
     pages: &FlowPages,
     start: usize,
     map: &[PageMapEntry],
-    order: i32,
+    previous_order: i32,
 ) {
     REUSE.with_borrow_mut(|cache| {
         if cache.editing == ordinal
@@ -536,7 +551,7 @@ pub(super) fn remember(
                 entries: map.to_vec(),
                 features,
                 first_page: start + 1,
-                previous_order: order - source.len() as i32,
+                previous_order,
             },
         );
     });

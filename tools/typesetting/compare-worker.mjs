@@ -70,6 +70,15 @@ export function compareWorker(job, root, resolve) {
     for (const change of [
         null,
         { start: 0, remove: 0, blocks: leading },
+        // A same-length splice can move both IDs and change their text.
+        {
+            start: 0,
+            remove: 2,
+            blocks: [
+                { ...leading[1], content: [{ type: "Text", text: "A different opening.", marks: [] }] },
+                leading[0],
+            ],
+        },
         { start: 0, remove: 2, blocks: [] },
         { start, remove: 1, blocks: [longer] },
         { start, remove: 1, blocks: [original] },

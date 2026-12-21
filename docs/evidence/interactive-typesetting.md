@@ -620,3 +620,50 @@ Each cell is median / p95 in ms for 40 samples, sorted indices 20 and 38.
 The gain depends on how much remains fixed above the edit. A new page
 or a change near the first line usually leaves little to reuse.
 These measurements cannot establish latency in Electron.
+
+### Measuring line edits with the integrated worker
+
+A sampling profile of 620 opening changes in the 889-block chapter
+attributed about a fifth of the work to JSON equality. Paragraph
+measurement slots now move with the unchanged blocks on either side of
+a splice. Replacing a block invalidates its measurement even when the
+ID stays the same. Only the four settings used for in-place rewrapping
+need to be retained from its JSON.
+
+The expanded [worker comparison](../../tools/typesetting/compare-worker.mjs)
+now swaps two blocks and changes the text under an existing ID. The
+shipping adapter agreed with independent native composition on 174
+chapter pages. The separate whole-interior diagnostic matched 670
+pages. All 887 responses in the six-book replay still agreed. Another
+600 randomized changes used different heading and recto settings,
+reordering, inline marks, hard breaks, a footnote, varied presentation
+and requests with or without a page hint. The new and previous adapters
+agreed on all 904 responses. All 300 pages sampled against newly opened
+books matched, excluding the already streamed outline data.
+
+Repeated the bounded drawing run above with the full worker from
+`7687c56b` and the integrated changes. Both received identical editor
+commands. Across four runs, 1,240 results matched, including 1,216 edits.
+The following numbers include layout and rasterization on the synthetic
+paperback. Each cell is median / p95 in milliseconds for 40 edits.
+
+| Position and operation | 2× before | 2× after | 3× before | 3× after |
+|---|---:|---:|---:|---:|
+| Opening, Enter | 13.81 / 17.38 | 10.15 / 13.70 | 15.69 / 18.77 | 12.71 / 14.19 |
+| Opening, Backspace | 14.73 / 16.85 | 11.72 / 14.31 | 16.61 / 19.27 | 13.26 / 15.96 |
+| Opening, 20 successive Enters | 12.25 / 18.74 | 9.12 / 14.90 | 14.51 / 20.76 | 11.78 / 16.90 |
+| Opening, forward Delete | 11.48 / 15.09 | 8.62 / 11.61 | 12.67 / 16.96 | 9.90 / 13.98 |
+| Opening, typing | 7.78 / 10.94 | 7.28 / 10.45 | 9.45 / 14.14 | 8.98 / 12.90 |
+| Opening, one character removed | 7.91 / 11.01 | 7.33 / 13.21 | 8.85 / 11.45 | 8.46 / 11.07 |
+| Middle, Enter | 19.54 / 21.77 | 10.65 / 12.52 | 22.55 / 28.38 | 13.61 / 16.57 |
+| Middle, Backspace | 20.15 / 22.45 | 10.71 / 12.14 | 22.93 / 29.33 | 13.70 / 16.86 |
+| Middle, 20 successive Enters | 17.88 / 22.95 | 13.15 / 15.96 | 18.40 / 23.48 | 14.57 / 19.23 |
+| Middle, forward Delete | 18.04 / 20.91 | 8.95 / 14.46 | 19.06 / 24.40 | 10.30 / 16.13 |
+| Middle, typing | 13.44 / 21.94 | 7.65 / 13.43 | 17.15 / 26.47 | 10.35 / 15.56 |
+| Middle, one character removed | 13.48 / 22.50 | 7.25 / 12.04 | 16.19 / 27.94 | 9.34 / 16.98 |
+
+The opening has no reusable text layer. It benefits from cheaper
+placement of untouched blocks. Farther down the page the drawing cost
+also falls. A repeated Enter can cross pages and require a full repaint.
+The measurements exclude display, input handling and saving. They do
+not measure keyboard-to-screen latency.

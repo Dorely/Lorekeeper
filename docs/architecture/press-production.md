@@ -98,8 +98,14 @@ a full repaint. Read and native PDF output never use this layer.
 
 The [interactive adapter](../../Lorekeeper.Press/src/renderer/interactive.rs)
 keeps the resolved style and measured lines for unchanged prose in
-one book, font and style context. It reevaluates vertical gaps, note
-reservations, widows and orphans. Wrapped images require fresh measurement.
+one book, font and style context. Measurements follow the source blocks
+in chapter order. A replacement clears the affected range even if the
+same block IDs return in a different order. An in-place rewrap removes
+the previous measurement before checking eligibility. Only a fresh
+measurement can take its place. Other positions move with their original
+blocks, so the worker need not compare their entire contents on each edit.
+It reevaluates vertical gaps, note reservations, widows and orphans.
+Wrapped images require fresh measurement.
 A single body paragraph can retain its baselines across consecutive pages
 of the current chapter. Its cached source ranges must cover the same lines,
 its presentation must be unchanged and the affected pages must be free of
