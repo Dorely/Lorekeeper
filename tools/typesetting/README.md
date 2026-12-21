@@ -5,7 +5,30 @@ This is a disposable local editor and a whole-book proof viewer. Both use
 edits only in the tab. Use synthetic text. Reloading discards it. There is no
 storage, save acknowledgement or recovery path here.
 
-## Reproduce
+## Measure line edits without launching Lorekeeper
+
+From the repository root, build the app's Wasm module and run the
+[edit benchmark](measure-edits.mjs) with Node 22. A normal solution build
+also builds the module. The benchmark needs no server or project.
+
+```powershell
+Push-Location Lorekeeper.Press
+cargo rustc --locked -p lorekeeper-press --lib --release --target wasm32-unknown-unknown --crate-type cdylib
+Pop-Location
+node tools/typesetting/measure-edits.mjs
+```
+
+The same 3,200 paragraphs (80,000 words) form one long chapter and a
+32-chapter book. Each run starts at the opening or in the middle. After
+warmup the script times two rounds of inserting 20 blanks, removing
+them with Backspace, repeating with forward Delete, and splitting and
+rejoining a paragraph 20 times. Each reversal must restore the original
+page and page count. Compare the median and p95 on the same machine.
+The timer covers encoding, layout and decoding. It excludes drawing,
+input handling, display and saving. The [measurements](../../docs/evidence/interactive-typesetting.md#measuring-line-edits-with-the-integrated-worker)
+include a separate replay with drawing.
+
+## Reproduce the full study
 
 From the repository root on Windows with Node 22, rustup and the pinned Rust
 toolchain, run the following commands. The editor supplies the existing locked
@@ -35,7 +58,8 @@ black-and-white paperback under ignored `dist/`. It checks that the note and
 figure move, that recomposing the original job returns the original result,
 and that full-bleed art covers the physical sheet.
 [Worker conformance](compare-worker.mjs) compares the app adapter against
-fresh native composition for leading blanks, initial text in an empty chapter,
+fresh native composition for leading blanks, reordered blocks with
+changed text, initial text in an empty chapter,
 mark changes, wrapping, paragraph sizing, edits at opposite ends of a
 multi-page paragraph and undoing edits. It also shifts surrounding chapters
 and reopens a shorter book in the same worker. The comparison checks

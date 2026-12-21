@@ -1,5 +1,5 @@
 // Use only the checked-in synthetic fixtures and a unique scratch job.
-import { compareWorker } from "./compare-worker.mjs";
+import { compareWorker, configureWorkerRequest } from "./compare-worker.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -112,17 +112,11 @@ for (const [name, fixture] of [
     // Current protocol, including an ordinary multi-page prose suffix
     // that must invalidate on change and converge again on reversal.
     const current = structuredClone(job);
-    current.protocolVersion = 15;
     if (name === "custom") {
         current.document = JSON.parse(readFileSync(press + "/fixtures/full-model-v13.json")).document;
         current.document.styles[0].definition.fontFamilyKey = "project:fixture";
     }
-    const sheet = JSON.parse(readFileSync("../../Lorekeeper/Fonts/manuscript-typography-v2.json"));
-    for (const rule of [sheet.body, sheet.blockquote]) {
-        rule.fontSizePoints = current.trim.bodyFontSizePoints;
-        rule.lineHeight = current.trim.bodyLineHeight;
-    }
-    current.document.typography = sheet;
+    configureWorkerRequest(current);
     const blocks = current.document.sections[0].chapters[0].blocks;
     for (let i = 0; i < 18; i++)
         blocks.push({

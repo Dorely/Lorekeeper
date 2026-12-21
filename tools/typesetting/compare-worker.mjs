@@ -3,21 +3,54 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const module = new WebAssembly.Module(
-    readFileSync("../../Lorekeeper.Press/target/wasm32-unknown-unknown/release/lorekeeper_press.wasm"),
+    readFileSync(
+        new URL("../../Lorekeeper.Press/target/wasm32-unknown-unknown/release/lorekeeper_press.wasm", import.meta.url),
+    ),
 );
 
-export function compareWorker(job, root, resolve) {
+// Upgrade a disposable copy of the versioned fixture for the app adapter.
+export function configureWorkerRequest(request) {
+    request.protocolVersion = 15;
+    const sheet = JSON.parse(
+        readFileSync(new URL("../../Lorekeeper/Fonts/manuscript-typography-v2.json", import.meta.url)),
+    );
+    for (const rule of [sheet.body, sheet.blockquote]) {
+        rule.fontSizePoints = request.trim.bodyFontSizePoints;
+        rule.lineHeight = request.trim.bodyLineHeight;
+    }
+    request.document.typography = sheet;
+}
+
+export function createLayoutSession() {
     const wasm = new WebAssembly.Instance(module).exports;
-    const outlines = new Map();
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
     function stage(bytes) {
         const address = wasm.reserve(bytes.length);
         new Uint8Array(wasm.memory.buffer, address, bytes.length).set(bytes);
     }
-    function run(command) {
-        stage(Buffer.from(JSON.stringify(command)));
+    return (command, fonts = []) => {
+        for (const bytes of fonts) {
+            stage(bytes);
+            wasm.stage_font();
+        }
+        stage(encoder.encode(JSON.stringify(command)));
         const address = wasm.execute();
-        const result = JSON.parse(Buffer.from(wasm.memory.buffer, address, wasm.length()));
-        assert.equal(result.error, undefined);
+        const bytes = new Uint8Array(wasm.memory.buffer, address, wasm.length());
+        const result = JSON.parse(decoder.decode(bytes));
+        assert.equal(result.error, undefined, result.error);
+        return result;
+    };
+}
+
+export function compareWorker(job, root, resolve) {
+    const execute = createLayoutSession();
+    const outlines = new Map();
+    function run(command) {
+        const fonts = (command.request?.fonts ?? []).map((font) =>
+            readFileSync(root + "/input/" + font.relativePath),
+        );
+        const result = execute(command, fonts);
         if (command.request) outlines.clear();
         for (const [key, path] of Object.entries(result.paths)) {
             assert(!outlines.has(key), "Duplicate outline in this book");
@@ -26,12 +59,7 @@ export function compareWorker(job, root, resolve) {
         return result;
     }
     function open(emptyBlockId) {
-        for (const font of job.fonts ?? []) stageFont(font);
         return run({ request: job, chapterId: chapter.id, emptyBlockId });
-    }
-    function stageFont(font) {
-        stage(readFileSync(root + "/input/" + font.relativePath));
-        wasm.stage_font();
     }
     const chapter = job.document.sections[0].chapters[0];
     const start = chapter.blocks.findIndex((b) => b.type === "Paragraph");
