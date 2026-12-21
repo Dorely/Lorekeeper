@@ -57,3 +57,19 @@ test("a leading blank does not reanchor unchanged paragraphs on save or Undo", (
     assert.deepEqual(batch[0].insertAt, {beforeBlockId: "one"});
     assert.deepEqual(authoringOperations(after, before), [{kind: "deleteBlock", blockId: "blank"}]);
 });
+
+test("editing a neighbour leaves stored empty runs and separated hard breaks intact", () => {
+    const italic = [{type: "emphasis"}];
+    const text = (text, marks = []) => ({type: "text", text, marks});
+    const block = (id, ...content) => ({id, type: "paragraph", content});
+    const doc = (...content) => ({manuscriptId: "book", content});
+    const stored = doc(block("blank", text("")), block("verse", text("One\n", italic), text("\nTwo", italic)));
+    const edited = doc(block("blank"), block("verse", text("One\n\nTwo", italic)));
+    const original = structuredClone(stored);
+    assert.deepEqual(authoringOperations(stored, edited), []);
+    edited.content[0].content = [text("Now")];
+    assert.deepEqual(authoringOperations(stored, edited).map(op => op.blockId), ["blank"]);
+    edited.content[1].content = [text("One\n", italic), text("\nTwo")];
+    assert.deepEqual(authoringOperations(stored, edited).map(op => op.blockId), ["blank", "verse"]);
+    assert.deepEqual(stored, original);
+});

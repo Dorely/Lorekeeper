@@ -350,8 +350,9 @@ history and journal. The view choice is local to the mounted chapter.
 [Typeset](../../tools/semantic-editor/src/typeset.js) keeps the native multiline
 input and paints the active page with the document typography and publication
 layout. Long drafts use the editor's block count to enable offscreen layout
-skipping in Manuscript. Counting siblings with CSS made structural changes
-expensive even in the hidden Typeset input. For ordinary typing, the worker
+skipping in Manuscript. Only that view needs to mark the active paragraph
+for layout. Moving this decoration while deleting a blank in the hidden
+Typeset input could recreate the following paragraph. For ordinary typing, the worker
 can start from the accepted immutable transaction before the browser updates
 the native textbox. The page and caret advance together. While multiple keys
 are pending, each completed page uses its own selection. Pointer positioning
@@ -369,11 +370,22 @@ Edits to an existing text block use fingerprinted `ReplaceInlineContent`
 with the complete runs. A plain-text rewrite may inherit earlier marks
 and cannot describe an intentional end to emphasis. Splitting or joining
 a paragraph leaves the relative order of following blocks unchanged.
+At the start of a nonempty top-level paragraph, Enter inserts a blank
+with matching presentation before the original. At the end it appends a
+body paragraph. The existing text keeps its ID, anchors and measured lines.
+Range replacements, internal splits and structured blocks use the standard
+commands. Empty runs and adjacent text with equal marks compare as the
+editor reads them. An unchanged block keeps its exact saved runs.
+
 A batch inserting multiple blocks uses one ordered rich replacement guarded
 by the base document fingerprint. Applying several adjacent inserts after
-the same base anchor would reverse the appended paragraphs. Word counts
-refresh on pause. Writer state still reports the first dirty transition,
-sequence changes, recovery and acknowledgments.
+the same base anchor would reverse the appended paragraphs. Local Redo
+resolves single insertions by the same before/after anchor as the server.
+History selections are restored for the active target. If a group of edits
+cancels itself before saving, the editor settles the group before requesting
+a history move. Word and character counts refresh on pause and reuse totals
+from unchanged immutable blocks. Writer state still reports the first dirty
+transition, sequence changes, recovery and acknowledgments.
 
 Editor has Edit, Read, Pages, and Review modes. A chapter containing only
 Designed Pages initially opens Pages; after the user chooses, per-project

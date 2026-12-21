@@ -91,6 +91,7 @@ export function createTypesetView({
     recordVisibleFrame,
     context,
 }) {
+    const events = new AbortController();
     const controls = document.createElement("div");
     controls.className = "press-controls";
     controls.setAttribute("role", "group");
@@ -127,6 +128,7 @@ export function createTypesetView({
     editorChrome.prepend(controls);
     const paper = document.createElement("div");
     paper.className = "press-paper";
+    paper.hidden = true;
     paper.setAttribute("aria-hidden", "true");
     const ink = document.createElement("canvas"),
         overlay = document.createElement("canvas");
@@ -157,7 +159,12 @@ export function createTypesetView({
         const show = active && !!page;
         surface.classList.toggle("press-input", show);
         if (view.dom.spellcheck === show) view.dom.spellcheck = !show;
+        const wasShowing = !paper.hidden;
         paper.hidden = !show;
+        // Refresh the active paragraph decoration on a mode change, including
+        // automatic fallback. The document and selection stay untouched.
+        if (wasShowing !== show && !events.signal.aborted && !view.composing && isLongDraft(view.state.doc))
+            view.updateState(view.state);
         for (const el of [prev, position, next, smaller, larger]) el.hidden = !show;
         if (!show) return;
         position.textContent = "Page " + (page.number + 1) + " of " + page.count;
@@ -500,7 +507,6 @@ export function createTypesetView({
         return true;
     }
     let scrollFrame = 0;
-    const events = new AbortController();
     // A structured page can carry no editable text stops. Reveal the real
     // selection before allowing the next edit instead of typing out of sight.
     view.dom.addEventListener(

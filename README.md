@@ -22,8 +22,9 @@ In the development build, open **Editor → Edit** and choose **Manuscript**
 for free-flow writing or **Typeset** to edit prose directly on a Press page.
 Click a line to place the caret. Use the arrows beside the page number to turn
 pages and the minus and plus buttons to zoom. Both views share the same draft,
-Undo and autosave. Enter starts a paragraph. Shift+Enter adds a line break
-within it, including consecutive breaks for blank lines.
+Undo and autosave. Enter at the start of a paragraph inserts a blank above
+it and keeps review anchors with the original text. Shift+Enter adds a line
+break within a paragraph, including consecutive breaks for blank lines.
 While you type or hold Enter or Delete, Typeset shows
 each completed page with its matching caret. Several keystrokes can appear
 together. Selecting a new font can require a save and a

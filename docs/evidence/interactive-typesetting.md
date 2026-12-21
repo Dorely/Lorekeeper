@@ -489,6 +489,44 @@ fresh session, Undo and Redo, the reconstructed ProseMirror documents
 matched the intended edits with no further operations pending. This
 check exercises storage independently of layout and browser timing.
 
+### Paragraph identity and editor work
+
+On December 21, 2026, replayed the same synthetic chapter through the
+editor model in Node 22.18.0. In 336 comparisons, text, formatting and
+selection agreed with the standard split command. At a paragraph edge
+the original paragraph kept its ID. Starting at blocks 1, 10, 45 and 889,
+inserted 16 blanks and reversed them with Backspace, inserted 24 and
+removed them with forward Delete, then appended and removed five at the
+paragraph end. All 372 Wasm responses agreed with the original path
+after mapping the intentionally different IDs to their current block
+ordinals. Each sequence restored the exact original document.
+
+A separate run used the editor model, a detached DOM implementation
+(jsdom 26.1.0), the shipped Wasm and caret mapping. Measured five
+rounds after warmup with 24 opening blanks per direction. The original
+path used the default split and the active paragraph decoration.
+Times are median / p95 in milliseconds. The steps ran sequentially.
+This isolates CPU work and excludes browser layout, painting, message
+delivery and saving. It cannot measure time to a visible frame.
+
+| Operation | Samples | Median DOM mutations before / after | Before | After |
+|---|---:|---:|---:|---:|
+| Enter | 240 | 8 / 1 | 3.68 / 4.38 | 3.33 / 3.98 |
+| Backspace | 120 | 1 / 1 | 3.15 / 3.69 | 3.16 / 3.57 |
+| Forward Delete | 120 | 4 / 1 | 3.16 / 3.92 | 3.02 / 4.23 |
+
+The reduction in mutations was consistent. Tail times for Delete varied.
+The count cache agreed with the earlier text projection in 452 comparisons
+including tables, figures, mixed scripts, empty paragraphs and repeated
+edits. Across 120 edits after warmup, recounting the 80,255 words took
+0.02 / 0.04 ms, down from 2.24 / 4.34 ms.
+
+Expanded the storage replay to 17 cases including leading and trailing
+blanks and a split in a later paragraph. All 51 local inverse, Undo and
+Redo projections matched the service documents and target caret positions.
+Also exercised a canceled group against empty, Undo and Redo history,
+with and without a concurrent edit. A concurrent edit stayed pending.
+
 ### Repeatable worker checks for edits spanning chapters
 
 On December 21, 2026, used Node 22.18.0 to call the Wasm adapter directly.

@@ -1,7 +1,7 @@
 import {DOMParser as ProseMirrorDOMParser, Fragment, Schema, Slice} from "prosemirror-model";
 import {EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection} from "prosemirror-state";
 import {Decoration, DecorationSet, EditorView} from "prosemirror-view";
-import {baseKeymap, chainCommands, createParagraphNear, liftEmptyBlock, newlineInCode, toggleMark} from "prosemirror-commands";
+import {baseKeymap, toggleMark} from "prosemirror-commands";
 import {GapCursor, gapCursor} from "prosemirror-gapcursor";
 import {closeHistory} from "prosemirror-history";
 import {keymap} from "prosemirror-keymap";
@@ -671,6 +671,13 @@ function documentFromDomain(document) {
     return schema.nodes.doc.create({notes}, blocks);
 }
 
+function appendTextRun(inlines, text, marks) {
+    if (!text) return;
+    const previous = inlines.at(-1);
+    if (previous?.type === "text" && sameJson(previous.marks, marks)) previous.text += text;
+    else inlines.push({type: "text", text, marks});
+}
+
 function domainBlockFromNode(node) {
     if (node.type.name === "table") {
         const rows = [];
@@ -727,10 +734,7 @@ function domainBlockFromNode(node) {
                 return [{type, value}];
             });
             const text = child.isText ? child.text : child.type.name === "hard_break" ? "\n" : null;
-            if (!text) return;
-            const previous = inlines.at(-1);
-            if (previous?.type === "text" && JSON.stringify(previous.marks) === JSON.stringify(marks)) previous.text += text;
-            else inlines.push({type: "text", text, marks});
+            appendTextRun(inlines, text, marks);
         });
     }
     const block = {
@@ -1519,9 +1523,15 @@ function restoreLocation(view, locationJson, collapseToHead = true) {
     }
 }
 
-function restoreStableSelection(view, selectionJson) {
-    if (!selectionJson) return;
-    restoreLocation(view, selectionJson, false);
+function restoreHistorySelection(view, selection, targetId) {
+    if (!selection) return;
+    if (typeof selection === "string") {
+        try { selection = JSON.parse(selection); } catch { return; }
+    }
+    if (!Array.isArray(selection?.targets)) return;
+    const point = selection.targets.find(item => item?.targetId === targetId);
+    if (point?.blockId)
+        restoreLocation(view, {blockId: point.blockId, anchorOffset: point.offset, headOffset: point.offset}, false);
 }
 
 function applyMark(view, markName, value = null) {
@@ -1780,6 +1790,25 @@ function insertSceneBreak(view) {
     const node = schema.nodes.scene_break.create({id: newBlockId(), styleRole: "scene-break"});
     view.dispatch(view.state.tr.replaceSelectionWith(node).scrollIntoView());
     view.focus();
+}
+
+// At the start, a normal split gives the blank the original ID and rewrites
+// the text under a new ID. Insert only the blank so the text, anchors and
+// measured paragraph survive. Mid-paragraph and structured edits use the base keymap.
+function insertParagraphAtEdge(state, dispatch) {
+    const cursor = state.selection.$cursor;
+    if (!cursor || cursor.depth !== 1 || cursor.parent.type !== schema.nodes.paragraph) return false;
+    const atEnd = cursor.parentOffset === cursor.parent.content.size;
+    if (!atEnd && cursor.parentOffset !== 0) return false;
+    if (dispatch) {
+        // Match the usual split formatting. Enter at the end starts a body paragraph.
+        const attrs = atEnd ? {id: newBlockId()} : {...cursor.parent.attrs, id: newBlockId()};
+        const position = atEnd ? cursor.after() : cursor.before();
+        const transaction = state.tr.insert(position, schema.nodes.paragraph.create(attrs));
+        if (atEnd) transaction.setSelection(TextSelection.create(transaction.doc, position + 1));
+        dispatch(transaction.scrollIntoView());
+    }
+    return true;
 }
 
 function insertHardBreak(state, dispatch) {
@@ -2635,12 +2664,35 @@ function canonicalPlainText(doc, manuscriptId, revision) {
         .join("\n\n");
 }
 
-function editorialText(doc, manuscriptId, revision) {
-    const domain = domainFromDocument(doc, manuscriptId, revision);
-    return domain.content
-        .filter(block => !["sceneBreak", "designedPage"].includes(block.type))
-        .map(domainBlockText)
-        .join("\n\n");
+function forEachEditorialBlock(doc, visit) {
+    doc.forEach(node => {
+        if (node.type.name !== "scene_break" && node.type.name !== "designed_page") visit(node);
+    });
+}
+
+function editorialText(doc) {
+    const blocks = [];
+    forEachEditorialBlock(doc, node => blocks.push(domainBlockText(domainBlockFromNode(node))));
+    return blocks.join("\n\n");
+}
+
+// A block boundary always separates words, even when either side is empty.
+// ProseMirror replaces a changed block and shares untouched nodes across edits.
+function countEditorialText(doc, cache) {
+    let words = 0, characters = 0;
+    let separatorLength = 0;
+    forEachEditorialBlock(doc, node => {
+        let counts = cache.get(node);
+        if (!counts) {
+            const text = domainBlockText(domainBlockFromNode(node));
+            counts = {words: text.match(/\S+/gu)?.length ?? 0, characters: text.length};
+            cache.set(node, counts);
+        }
+        words += counts.words;
+        characters += separatorLength + counts.characters;
+        separatorLength = 2;
+    });
+    return {words, characters};
 }
 
 function changeListLevel(view, delta) {
@@ -3119,8 +3171,20 @@ function wireBlockProperties(block) {
     };
 }
 
+// Stored hard breaks can occupy separate v7 runs. Compare them as the
+// editor does, without rewriting unrelated runs or their journal base.
+function editorRuns(content) {
+    const runs = [];
+    for (const inline of content) {
+        if (inline.type === "text") appendTextRun(runs, inline.text, inline.marks);
+        else runs.push(inline);
+    }
+    return runs;
+}
+
 function sameInlineContent(left, right) {
-    return sameJson(left?.content || [], right?.content || []);
+    const a = left?.content || [], b = right?.content || [];
+    return sameJson(a, b) || sameJson(editorRuns(a), editorRuns(b));
 }
 
 function sameFigureProperties(left, right) {
@@ -3382,7 +3446,19 @@ function applyAuthoringOperations(view, operations, imageById = new Map(), desig
             if (!Number.isInteger(position)) continue;
             transaction = transaction.delete(position, position + view.state.doc.nodeAt(position).nodeSize);
         } else if (kind === "insertblock" || kind === "insertdesignedpageplacement") {
-            transaction = transaction.insert(positionForIndex(view.state.doc, operation.index), insertNodeFromWire(operation));
+            // A saved insertion can carry a neighbour instead of a numeric index.
+            // Match the server's placement while waiting for its canonical result.
+            let at;
+            if (Number.isInteger(operation.index)) {
+                at = positionForIndex(view.state.doc, operation.index);
+            } else {
+                const before = operation.insertAt?.beforeBlockId;
+                const anchorId = before || operation.insertAt?.afterBlockId;
+                const anchor = topLevelBlockEntries(view.state.doc).find(entry => entry.id === anchorId);
+                if (!anchor) continue; // Leave ambiguous placement to the server.
+                at = anchor.position + (before ? 0 : anchor.node.nodeSize);
+            }
+            transaction = transaction.insert(at, insertNodeFromWire(operation));
         } else if (!Number.isInteger(position)) {
             continue;
         } else if (kind === "replaceblocktext") {
@@ -3486,7 +3562,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             (String(style.kind).toLowerCase() === "character" ? characterRoles : paragraphRoles).delete(style.role);
         }
     };
-    const canonicalInitial = structuredClone(initial);
+    let queuedDocument = structuredClone(initial);
     hydrateFigureImageUrls(initial, imageById);
     hydrateDesignedPageSummaries(initial, designedPageById);
     let manuscriptId = initial.manuscriptId;
@@ -3524,8 +3600,6 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     // persistence mechanism. It is rebuilt from the server cursor on remount.
     let confirmedHistory = [];
     let confirmedHistoryCursor = 0;
-    let confirmedDocument = structuredClone(canonicalInitial);
-    let queuedDocument = structuredClone(canonicalInitial);
     // Dispatch pauses after a conflict or an uncertain dispatch/receipt. It is
     // never left paused: the next save retries uncertain work with its
     // idempotent identity, then saves the visible document over the server's.
@@ -3561,7 +3635,6 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             // The confirmed baseline must stay canonical; only the visible
             // document carries display-only image and Designed Page details.
             const canonical = JSON.parse(target.manuscriptJson);
-            confirmedDocument = structuredClone(canonical);
             queuedDocument = structuredClone(canonical);
             initial = hydrateDesignedPageSummaries(
                 hydrateFigureImageUrls(canonical, imageById),
@@ -3786,8 +3859,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 const canonicalTarget = result.targets?.find(item => item.targetId === authoringTarget.targetId);
                 if (canonicalTarget?.elementFingerprints)
                     elementFingerprints = new Map(Object.entries(canonicalTarget.elementFingerprints));
-                confirmedDocument = JSON.parse(entry.afterJson);
-                queuedDocument = structuredClone(confirmedDocument);
+                queuedDocument = JSON.parse(entry.afterJson);
                 await dotNetRef.invokeMethodAsync("AcknowledgeAuthoringReceipt", {
                     projectId: authoringTarget.projectId,
                     sessionId, receiptId: result.receiptId, batchId: entry.batch.batchId,
@@ -3842,8 +3914,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         authoringSession = opened;
         ({nextSequence, highestLocalSequence, lastDispatchedSequence, lastAcknowledgedSequence}
             = authoringSequenceWatermarks(Number(opened.nextSequence || 0)));
-        confirmedDocument = JSON.parse(target.manuscriptJson);
-        queuedDocument = structuredClone(confirmedDocument);
+        queuedDocument = JSON.parse(target.manuscriptJson);
         revision = target.revision;
         targetVersion = {generation: target.generation, fingerprint: target.fingerprint};
         elementFingerprints = new Map(Object.entries(target.elementFingerprints || {}));
@@ -3916,6 +3987,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             : imported ? [imported.operation] : authoringOperations(before, after);
         addAuthoringPreconditions(operations, before, after, elementFingerprints, targetVersion.fingerprint);
         if (operations.length === 0) {
+            if (changeGeneration === targetGeneration) pendingLocalTransition = null;
             forceDocumentReplacement = false;
             savedGeneration = Math.max(savedGeneration, targetGeneration);
             return true;
@@ -3989,7 +4061,6 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             });
             await journal.remove(entry.key);
             pendingJournalCount = Math.max(0, pendingJournalCount - 1);
-            confirmedDocument = structuredClone(after);
             confirmedHistory.splice(confirmedHistoryCursor);
             confirmedHistory.push({
                 inverse: result.inverse?.operations || [],
@@ -4227,7 +4298,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 "Tab": (_state, _dispatch, editorView) => { if (!moveToAdjacentTableCell(editorView, 1) && !changeListLevel(editorView, 1)) changeParagraphIndent(editorView, 1.5); return true; },
                 "Shift-Tab": (_state, _dispatch, editorView) => { if (!moveToAdjacentTableCell(editorView, -1) && !changeListLevel(editorView, -1)) changeParagraphIndent(editorView, -1.5); return true; },
                 "Shift-Enter": insertHardBreak,
-                "Enter": chainCommands(newlineInCode, createParagraphNear, liftEmptyBlock, baseKeymap.Enter)
+                "Enter": insertParagraphAtEdge
             }),
             keymap(baseKeymap)
         ]
@@ -4237,7 +4308,9 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         editable: () => !readOnly,
         decorations(state) {
             const {doc, selection} = state;
-            if (!isLongDraft(doc) || !selection.empty || selection.$head.depth !== 1) return null;
+            // Only Manuscript skips layout of offscreen paragraphs. Moving this
+            // decoration in the hidden input can replace the next paragraph on Delete.
+            if (typeset?.showing() || !isLongDraft(doc) || !selection.empty || selection.$head.depth !== 1) return null;
             return DecorationSet.create(doc, [Decoration.node(selection.$head.before(), selection.$head.after(),
                 {class: "manuscript-active"})]);
         },
@@ -4409,6 +4482,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             "Mod-y": () => { void performNoteHistory(true); return true; },
             "Mod-b": toggleMark(schema.marks.strong), "Mod-i": toggleMark(schema.marks.em),
             "Shift-Enter": insertHardBreak,
+            "Enter": insertParagraphAtEdge,
             "Tab": (_state, _dispatch, editor) => changeListLevel(editor, 1),
             "Shift-Tab": (_state, _dispatch, editor) => changeListLevel(editor, -1)
         }), keymap(baseKeymap)],
@@ -4469,6 +4543,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
     const figureInspector = buildFigureInspector(view, projectImages);
     editorChrome.append(findPanel.panel, outline.panel, figureInspector.panel);
     figureInspector.update();
+    const blockCounts = new WeakMap();
     let countedDoc = null;
     let words = 0;
     let characters = 0;
@@ -4480,9 +4555,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
                 countTimer = setTimeout(() => updateStatus(), 250);
             } else {
                 countedDoc = view.state.doc;
-                const text = editorialText(countedDoc, manuscriptId, revision);
-                words = text.trim() ? text.trim().split(/\s+/u).length : 0;
-                characters = text.length;
+                ({words, characters} = countEditorialText(countedDoc, blockCounts));
             }
         }
         const saveState = [isWriterDirty() ? "saving" : "saved"];
@@ -5027,6 +5100,13 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         // advance the server-owned cursor after the receipt. Keeping the flag
         // set prevents the pre-undo acknowledgement from claiming a clean
         // writer in the compensation window.
+        if (!visibleAlreadyApplied && savedGeneration < changeGeneration
+            && pendingLocalTransition && view.state.doc.eq(pendingLocalTransition.baseDoc)) {
+            // Enter followed by Delete can cancel the entire group. Settle it
+            // before moving the existing cursor. There is no local inverse to show.
+            const generation = changeGeneration;
+            if (!await saveNow() || readOnly || changeGeneration !== generation || isWriterDirty()) return false;
+        }
         if (!visibleAlreadyApplied && savedGeneration < changeGeneration) {
             if (redoDirection || !pendingLocalTransition) {
                 status.textContent = "Undo is waiting for the current edit to establish a durable history entry.";
@@ -5043,9 +5123,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
             applyingAuthoringHistory = true;
             try { applyAuthoringOperations(view, inverse, imageById, designedPageById); }
             finally { applyingAuthoringHistory = false; }
-            const selectionPoint = transition.beforeSelection?.targets?.[0];
-            if (selectionPoint?.blockId)
-                restoreStableSelection(view, {blockId: selectionPoint.blockId, anchorOffset: selectionPoint.offset, headOffset: selectionPoint.offset});
+            if (transition.beforeSelection?.blockId) restoreLocation(view, transition.beforeSelection, false);
             updateFormattingControls();
             recordVisibleFrame("undo-to-visible-frame", historyStartedAt);
             notifyWriterState();
@@ -5079,9 +5157,7 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         }
         confirmedHistoryCursor = nextCursor;
         const selection = redoDirection ? transition.afterSelection : transition.beforeSelection;
-        const selectionPoint = selection?.targets?.[0];
-        if (selectionPoint?.blockId)
-            restoreStableSelection(view, {blockId: selectionPoint.blockId, anchorOffset: selectionPoint.offset, headOffset: selectionPoint.offset});
+        restoreHistorySelection(view, selection, authoringTarget.targetId);
         updateFormattingControls();
         if (!visibleAlreadyApplied) {
             recordVisibleFrame(
@@ -5217,11 +5293,9 @@ export async function attach(root, dotNetRef, debounceMs, initialJson, stylesJso
         revision = canonical.afterRevision;
         targetVersion = {generation: canonical.generation, fingerprint: canonical.fingerprint};
         elementFingerprints = new Map(Object.entries(target.elementFingerprints || {}));
-        confirmedDocument = JSON.parse(target.manuscriptJson);
-        queuedDocument = structuredClone(confirmedDocument);
+        queuedDocument = JSON.parse(target.manuscriptJson);
         replaceDocument(target.manuscriptJson);
-        if (target.selectionJson)
-            restoreStableSelection(view, target.selectionJson);
+        restoreHistorySelection(view, target.selectionJson, authoringTarget.targetId);
         adoptHistoryCursor(historyResult);
         unresolvedHistoryRequest = {request: historyRequest, redoDirection};
         notifyWriterState();
