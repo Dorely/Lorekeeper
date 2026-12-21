@@ -47,7 +47,14 @@ A document has a stable manuscript ID, revision, and ordered semantic blocks.
 Blocks have stable string IDs and one of the supported types: Paragraph,
 Heading, SceneBreak, BlockQuote, ListItem, Figure, DesignedPage, or Table. Heading level
 is structural and separate from style role. Text-bearing blocks contain inline
-text nodes with semantic marks; neither HTML nor browser DOM is authoritative.
+text nodes with semantic marks. The document is authoritative, independent
+of HTML and the browser DOM.
+
+The editor supplies explicit paragraph boundaries. Repeated hard line breaks
+within a paragraph stay in that block. Rich mutations separate adjacent
+line feeds into compatible v7 text runs, preserving intervening spaces,
+tabs, marks and offsets. Plain-text import still interprets blank lines
+as paragraph boundaries.
 
 Tables recursively own stable table, row, cell, and nested-block identities.
 Positive integer column-width weights are normalized against available width;

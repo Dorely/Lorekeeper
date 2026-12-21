@@ -471,6 +471,24 @@ produced only 13 page updates for 184 inputs, with a 251 ms median and
 frame rates. The additional styling experiment was discarded. These
 measurements do not establish latency in Electron or on other machines.
 
+### Line breaks through storage
+
+The earlier timing run removed its hard breaks before a durable save.
+A separate command-line check caught a rejection when a single run
+contained two hard breaks. The save service now preserves them in
+adjacent v7 text runs in the same block.
+
+Replayed 11 changes to an isolated copy of the 889-block edition chapter.
+The production editor model supplied the operations and request bytes.
+The .NET batch and chapter services committed to SQLite, with post-commit
+indexing disabled. Checked one, two and six hard breaks, whole-document
+retry, marks, breaks at the start, whitespace between breaks, a split
+before and after adding breaks, an ordinary insertion and a group of
+paragraph edits. Every retry returned the original receipt. After a
+fresh session, Undo and Redo, the reconstructed ProseMirror documents
+matched the intended edits with no further operations pending. This
+check exercises storage independently of layout and browser timing.
+
 ### Repeatable worker checks for edits spanning chapters
 
 On December 21, 2026, used Node 22.18.0 to call the Wasm adapter directly.

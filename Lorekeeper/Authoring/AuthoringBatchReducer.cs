@@ -426,7 +426,9 @@ public static class AuthoringBatchReducer
                 wire.DesignedPageId,
                 wire.Language,
                 wire.AccessibilityRole ?? FigureAccessibilityRole.Figure,
-                wire.BlockId);
+                wire.BlockId,
+                // InsertBlock carries the editor's new paragraph before it applies marks.
+                Content: wire.Text is { } text ? [new() { Text = text }] : null);
         }
         if (kind == "setblocktype")
         {

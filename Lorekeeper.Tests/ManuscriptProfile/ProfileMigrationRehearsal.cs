@@ -23,6 +23,7 @@ public sealed partial class ProjectImportJobIntegrationTests
 {
     [Theory]
     [InlineData("At sea. We saw ", ManuscriptAnnotationAnchorState.Current)]
+    [InlineData("At sea.\n\n \t\nWe saw ", ManuscriptAnnotationAnchorState.Current)]
     [InlineData("We finally saw ", ManuscriptAnnotationAnchorState.Outdated)]
     public async Task ProfileRehearsalPreservesHistoryAnchorsAssetsAndRetriedWrites(
         string prefix, ManuscriptAnnotationAnchorState expectedState)

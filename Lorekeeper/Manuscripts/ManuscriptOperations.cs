@@ -54,7 +54,7 @@ public static class ManuscriptOperations
                 case InsertManuscriptBlock insert:
                     if (insert.Index < 0 || insert.Index > blocks.Count)
                         throw new ArgumentOutOfRangeException(nameof(insert.Index));
-                    ValidateBlockText(insert.Type, insert.Content is null ? insert.Text : string.Concat(insert.Content.Select(inline => inline.Text)));
+                    ValidateBlockText(insert.Type, insert.Text, insert.Content);
                     var inserted = NewBlock(
                         insert.Type,
                         insert.Content?.Select(ManuscriptClone.Inline).ToList() ?? [new ManuscriptInline { Text = insert.Text }],
@@ -276,6 +276,8 @@ public static class ManuscriptOperations
             Content = blocks,
             Notes = notes,
         };
+        foreach (var block in ManuscriptTraversal.EnumerateBlocks(result))
+            ManuscriptCodec.PreserveHardBreaks(block.Content);
         ManuscriptCodec.Validate(result, source.ManuscriptId, result.Revision);
         return (result, changed.ToList());
     }
@@ -431,15 +433,18 @@ public static class ManuscriptOperations
         && left.OrderBy(mark => mark.Type).ThenBy(mark => mark.Value, StringComparer.Ordinal)
             .SequenceEqual(right.OrderBy(mark => mark.Type).ThenBy(mark => mark.Value, StringComparer.Ordinal));
 
-    private static void ValidateBlockText(ManuscriptBlockType type, string text)
+    private static void ValidateBlockText(
+        ManuscriptBlockType type,
+        string text,
+        IReadOnlyList<ManuscriptInline>? content = null)
     {
         if (type is ManuscriptBlockType.SceneBreak or ManuscriptBlockType.DesignedPage or ManuscriptBlockType.Table)
         {
-            if (!string.IsNullOrWhiteSpace(text))
+            if (content is null ? !string.IsNullOrWhiteSpace(text) : content.Any(inline => !string.IsNullOrWhiteSpace(inline.Text)))
                 throw new ArgumentException("Non-flowing blocks cannot contain text.", nameof(text));
             return;
         }
-        if (ManuscriptCodec.ContainsBlockDelimiter(text))
+        if (content is null && ManuscriptCodec.ContainsBlockDelimiter(text))
             throw new ArgumentException("A single manuscript block cannot contain a paragraph delimiter.", nameof(text));
     }
 

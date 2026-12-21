@@ -411,7 +411,31 @@ public static partial class ManuscriptCodec
         ProjectPlainText(FromPlainText(Guid.Empty, value, revision: 0, deterministicIds: true));
 
     internal static bool ContainsBlockDelimiter(string value) =>
-        BlankLineRegex().IsMatch(value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+        value.AsSpan().IndexOfAny('\r', '\n') >= 0
+        && BlankLineRegex().IsMatch(value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+
+    // A rich editor has already supplied the block boundaries. Keep adjacent hard
+    // breaks in separate runs so even strict v7 readers can open the result.
+    internal static void PreserveHardBreaks(List<ManuscriptInline> content)
+    {
+        List<ManuscriptInline>? separated = null;
+        for (var index = 0; index < content.Count; index++)
+        {
+            var inline = content[index];
+            if (inline.Type != ManuscriptInlineType.Text || inline.Text?.Contains('\n') != true
+                || !HardBreakBoundary().IsMatch(inline.Text))
+            {
+                separated?.Add(inline);
+                continue;
+            }
+            separated ??= content.GetRange(0, index);
+            foreach (var run in HardBreakBoundary().Split(inline.Text))
+                separated.Add(inline with { Text = run, Marks = [.. inline.Marks] });
+        }
+        if (separated is null) return;
+        content.Clear();
+        content.AddRange(separated);
+    }
 
     internal static bool ContainsOnlyXmlCharacters(string value)
     {
@@ -771,6 +795,9 @@ public static partial class ManuscriptCodec
 
     [GeneratedRegex(@"\n[ \t]*\n(?:[ \t]*\n)*", RegexOptions.CultureInvariant)]
     private static partial Regex BlankLineRegex();
+
+    [GeneratedRegex(@"(?<=\n)(?=[ \t]*\r?\n)", RegexOptions.CultureInvariant)]
+    private static partial Regex HardBreakBoundary();
 
     [GeneratedRegex(@"\n[ \t]*\n(?:[ \t]*\n)*", RegexOptions.CultureInvariant)]
     private static partial Regex BlankRunRegex();
