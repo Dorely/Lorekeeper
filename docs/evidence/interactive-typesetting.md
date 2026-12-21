@@ -566,3 +566,57 @@ exclude drawing, input handling and storage.
 The smaller gain in the original chapter reflects the cost of placing
 the edited chapter itself. A new contents layout, a footnote reservation
 or chapters that share a page can also require more work.
+
+### Drawing during line edits
+
+On December 21, 2026, replayed ProseMirror edits against the previous
+and updated worker in Node 22.18.0 using the same release Wasm module.
+A temporary adapter backed the 2D drawing calls with Skia
+(`@napi-rs/canvas` 1.0.10). Each transfer switched to a blank surface.
+The harness compared the two raw pixel buffers in memory, along with
+page metadata and every caret stop. It did not start the app.
+
+All 1,237 responses agreed, including 1,216 edits in the original
+889-block chapter. The worker built eight layers and reused them
+504 times. A separate check covered all 74 prepared pages at
+1×, 2×, 2.25× and 3×. Further comparisons covered altered glyph positions
+with unchanged block IDs, rotations, offsets, overlapping text, paint
+order, images, shapes, zoom, a changed folio, bitmap creation and copy
+failures, and 100 randomized pages before and after an edit. Combining
+translation and scaling in one transform changed some rotated glyphs.
+The final path preserves the operation order. All comparisons matched.
+
+An early continuous run held native pixel buffers while the harness
+copied the outputs. Both versions slowed together, reaching 78.74 / 76.40 ms
+p95 for 3× Enter in the middle of the chapter. For the comparison below,
+ran each size and position in its own process, alternated which version
+ran first, compared buffers directly and released them between commands.
+The harness yielded to Node and requested garbage collection every 24
+pairs of responses outside the timer. Resident memory sampled every
+60 pairs stayed below 300 MiB.
+
+Measured the first and 445th blocks. After six warmups, alternated Enter
+and Backspace for 40 pairs. Also inserted 20 blanks in succession, moved
+back to the beginning of the new group and removed them with forward
+Delete. Measured two such sequences after one warmup, and 40 text
+insertions after six warmups. Times include command encoding,
+composition, drawing, caret mapping and reading the raster.
+They exclude keyboard handling, message delivery, display and storage.
+Each cell is median / p95 in ms for 40 samples, sorted indices 20 and 38.
+
+| Position and operation | Reuses per 40 | 2× before | 2× after | 3× before | 3× after |
+|---|---:|---:|---:|---:|---:|
+| Opening, Enter | 0 | 13.14 / 15.32 | 12.98 / 15.55 | 15.62 / 18.90 | 14.87 / 22.26 |
+| Opening, Backspace | 0 | 14.21 / 15.77 | 13.96 / 16.95 | 15.89 / 25.55 | 15.16 / 21.73 |
+| Opening, 20 successive Enters | 0 | 11.92 / 16.39 | 11.59 / 15.95 | 13.53 / 19.10 | 13.05 / 18.10 |
+| Opening, forward Delete | 0 | 10.61 / 14.75 | 10.22 / 14.27 | 12.45 / 16.17 | 12.14 / 15.62 |
+| Opening, typing | 0 | 7.84 / 10.22 | 7.39 / 10.31 | 9.48 / 13.88 | 8.90 / 11.30 |
+| Middle, Enter | 40 | 19.65 / 21.51 | 13.38 / 15.34 | 21.54 / 24.41 | 15.29 / 18.22 |
+| Middle, Backspace | 40 | 19.76 / 22.46 | 13.07 / 15.34 | 21.58 / 27.54 | 14.88 / 18.14 |
+| Middle, 20 successive Enters | 8 | 17.03 / 20.99 | 14.84 / 19.57 | 19.39 / 23.22 | 16.95 / 22.93 |
+| Middle, forward Delete | 38 | 17.87 / 20.91 | 11.42 / 15.73 | 19.44 / 22.43 | 13.21 / 18.11 |
+| Middle, typing | 40 | 14.60 / 24.36 | 8.10 / 16.38 | 17.03 / 26.10 | 10.32 / 17.89 |
+
+The gain depends on how much remains fixed above the edit. A new page
+or a change near the first line usually leaves little to reuse.
+These measurements cannot establish latency in Electron.

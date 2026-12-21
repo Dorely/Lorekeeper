@@ -87,6 +87,15 @@ faces. A newly requested font outside the captured set requires another
 saved book with the matching face data. Reopening Typeset recaptures other
 chapters and settings.
 
+For repeated text edits the worker can retain one opaque bitmap of the
+lines painted before the caret. Its limit is 4,194,304 pixels. A page
+with art or a custom paint sequence gets a full repaint. Reuse requires
+exact agreement on density, sheet geometry, line data and positioned
+glyphs. The worker draws the remaining lines and folio over this layer
+in order, then returns a complete page. It always computes caret stops
+from the new layout. The layer is optional. A failed copy falls back to
+a full repaint. Read and native PDF output never use this layer.
+
 The [interactive adapter](../../Lorekeeper.Press/src/renderer/interactive.rs)
 keeps the resolved style and measured lines for unchanged prose in
 one book, font and style context. It reevaluates vertical gaps, note

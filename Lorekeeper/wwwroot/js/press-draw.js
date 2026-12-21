@@ -8,14 +8,17 @@ export function draw(ctx, sheet, paths, matrices = [], assets = new Map()) {
         ctx.rotate((-degrees * Math.PI) / 180);
         ctx.translate(-x, -y);
     };
-    function run(r) {
+    function run(r, transform) {
         const scale = r.size / 1000;
+        const face = r.face + "-";
+        const { a, b, c, d, e, f } = transform;
         for (const g of r.glyphs) {
-            ctx.save();
+            const outline = paths.get(face + g.id);
+            if (outline === null) continue; // No ink. Advances and rules still apply.
             ctx.translate(g.x, g.y);
             ctx.scale(scale, scale);
-            ctx.fill(paths.get(r.face + "-" + g.id));
-            ctx.restore();
+            ctx.fill(outline);
+            ctx.setTransform(a, b, c, d, e, f);
         }
         const rule = (y) => ctx.fillRect(r.x, y, r.width, Math.max(0.4, r.size * 0.045));
         if (r.underline) rule(r.baseline - r.size * 0.12);
@@ -27,7 +30,8 @@ export function draw(ctx, sheet, paths, matrices = [], assets = new Map()) {
         ctx.globalAlpha = l.opacity;
         ctx.fillStyle = l.fillRgb ? color(l.fillRgb) : l.lightText ? "white" : "black";
         rotate(l.rotationOriginX ?? l.x, l.rotationOriginY ?? l.y, l.rotationDegrees);
-        sheet.lines[i].forEach(run);
+        const transform = l.rotationDegrees ? ctx.getTransform() : pageTransform;
+        for (const r of sheet.lines[i]) run(r, transform);
         ctx.restore();
     }
     function shape(i) {
@@ -72,6 +76,7 @@ export function draw(ctx, sheet, paths, matrices = [], assets = new Map()) {
     ctx.translate(0, sheet.height);
     ctx.scale(1, -1);
     if (sheet.contentOffset) ctx.translate(...sheet.contentOffset);
+    const pageTransform = ctx.getTransform();
     if (layout.paintOrder.length) {
         for (const entry of layout.paintOrder) {
             if ("Shape" in entry) shape(entry.Shape);
@@ -85,7 +90,7 @@ export function draw(ctx, sheet, paths, matrices = [], assets = new Map()) {
     }
     if (sheet.label) {
         ctx.fillStyle = "black";
-        run(sheet.label);
+        run(sheet.label, pageTransform);
     }
     ctx.restore();
 }

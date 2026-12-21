@@ -5,7 +5,7 @@ const decoder = new TextDecoder();
 let wasm, project, assets, families;
 const images = new Map();
 const outlines = new Map();
-let canvas;
+let canvas, prefix;
 
 function stage(bytes) {
     const address = wasm.reserve(bytes.length);
@@ -58,6 +58,91 @@ function caretRows(page) {
         rows.push({ id, start, end, size, y: page.height - line.y - dy, stops: new Float32Array(stops) });
     });
     return rows;
+}
+
+// During repeated edits, only keep ink painted before the focused line.
+// Never crop a line to a guessed bounding box. Glyphs can overlap.
+function prefixLength({ layout, lines }, [id, offset]) {
+    const { shapes, images, paintOrder } = layout;
+    if (shapes.length || images.length) return 0;
+    if (paintOrder.length && paintOrder.length !== lines.length) return 0;
+    if (paintOrder.some((entry, i) => entry.Line !== i)) return 0;
+    let end = layout.lines.findIndex(
+        (line) =>
+            line.semanticId === id &&
+            line.sourceStartUtf16 != null &&
+            line.sourceEndUtf16 != null &&
+            line.sourceStartUtf16 <= offset &&
+            offset <= line.sourceEndUtf16,
+    );
+    while (end > 0 && !layout.lines[end - 1].text) end--;
+    // A bitmap copy costs more than repainting a few short lines.
+    let glyphs = 0;
+    for (let i = 0; i < end; i++) {
+        for (const run of lines[i]) glyphs += run.glyphs.length;
+        if (glyphs >= 320) return end;
+    }
+    return 0;
+}
+
+function textSlice(page, start, end) {
+    return {
+        ...page,
+        layout: { ...page.layout, lines: page.layout.lines.slice(start, end), paintOrder: [] },
+        lines: page.lines.slice(start, end),
+        label: start ? page.label : null,
+    };
+}
+
+function discardPrefix() {
+    prefix?.bitmap.close();
+    prefix = null;
+}
+
+function paint(page, matrices, density, focus) {
+    const width = Math.ceil(page.width * (density ?? 3));
+    const height = Math.ceil(page.height * (density ?? 3));
+    if (canvas?.width !== width || canvas.height !== height) {
+        discardPrefix();
+        canvas = new OffscreenCanvas(width, height);
+    }
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const scale = () => ctx.scale(width / page.width, height / page.height);
+    function clear() {
+        ctx.resetTransform();
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, width, height);
+        scale();
+    }
+    // At most one extra opaque surface (16 MiB at four bytes per pixel).
+    const end = density && focus && width * height <= 4 * 1024 * 1024 ? prefixLength(page, focus) : 0;
+    if (end) {
+        const top = textSlice(page, 0, end);
+        // Compare the actual geometry, paint and positioned glyphs, never just IDs.
+        const key = JSON.stringify([density, top]);
+        if (prefix?.key !== key) {
+            discardPrefix();
+            clear();
+            draw(ctx, top, outlines);
+        }
+        try {
+            prefix ??= { key, bitmap: canvas.transferToImageBitmap() };
+            ctx.resetTransform();
+            ctx.drawImage(prefix.bitmap, 0, 0);
+        } catch {
+            // An extra bitmap is optional. Fall through to a complete repaint.
+            discardPrefix();
+        }
+        if (prefix) {
+            scale();
+            draw(ctx, textSlice(page, end), outlines);
+            return canvas.transferToImageBitmap();
+        }
+    }
+    discardPrefix();
+    clear();
+    draw(ctx, page, outlines, matrices, images);
+    return canvas.transferToImageBitmap();
 }
 
 // One outstanding message per editor. Keep the book, font bytes and all
@@ -115,19 +200,10 @@ self.onmessage = async ({ data: { context, projectId, command, density } }) => {
         }
         const { page, matrices, paths, ...paging } = result;
         for (const item of page.layout.images) await image(item.assetId);
-        const width = Math.ceil(page.width * (density ?? 3));
-        const height = Math.ceil(page.height * (density ?? 3));
-        if (canvas?.width !== width || canvas.height !== height) canvas = new OffscreenCanvas(width, height);
-        const ctx = canvas.getContext("2d", { alpha: false });
-        ctx.resetTransform();
-        ctx.fillStyle = "white";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.scale(canvas.width / page.width, canvas.height / page.height);
         for (const [key, path] of Object.entries(paths)) {
-            if (!outlines.has(key)) outlines.set(key, new Path2D(path));
+            if (!outlines.has(key)) outlines.set(key, path === "" ? null : new Path2D(path));
         }
-        draw(ctx, page, outlines, matrices, images);
-        const bitmap = canvas.transferToImageBitmap();
+        const bitmap = paint(page, matrices, density, command.change && command.focus);
         postMessage(
             {
                 ...paging,
