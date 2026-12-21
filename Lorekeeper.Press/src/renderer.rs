@@ -2758,6 +2758,33 @@ fn paginate_once(
                     .and_then(Value::as_array)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
+                let include_chapter_heading = chapter
+                    .get("includeHeading")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        document
+                            .get("includeChapterHeadings")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true)
+                    })
+                    && !chapter_title.is_empty();
+                let chapter_synopsis = string(chapter, "synopsis");
+                #[cfg(target_arch = "wasm32")]
+                let map_start = page_map.len();
+                // A reused chapter already contains its heading, synopsis and body.
+                // The rest of the book pass still runs, including running matter.
+                #[cfg(target_arch = "wasm32")]
+                let (source, include_chapter_heading, chapter_synopsis) = if interactive::replay(
+                    chapter_ordinal,
+                    &mut pages,
+                    &mut page_map,
+                    &mut semantic_order,
+                    &mut features,
+                ) {
+                    (&[][..], false, String::new())
+                } else {
+                    (source, include_chapter_heading, chapter_synopsis)
+                };
                 let mut blocks = std::borrow::Cow::Borrowed(source);
                 // Plain text needs no mutable copy for assigning note numbers.
                 // Unknowns and nested content still pass through reference validation.
@@ -2774,21 +2801,11 @@ fn paginate_once(
                             ))
                         })?
                 };
-                let include_chapter_heading = chapter
-                    .get("includeHeading")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| {
-                        document
-                            .get("includeChapterHeadings")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true)
-                    });
-                if include_chapter_heading && !chapter_title.is_empty() {
+                if include_chapter_heading {
                     let chapter_heading_style = BlockStyle::chapter_heading(trim);
                     pages.push(empty_body_page());
                     append_styled_text(&mut pages, &chapter_title, trim, &chapter_heading_style);
                 }
-                let chapter_synopsis = string(chapter, "synopsis");
                 if !chapter_synopsis.is_empty() {
                     let synopsis_style = BlockStyle {
                         size: trim.body_font_size_points,
@@ -2836,20 +2853,7 @@ fn paginate_once(
                         active_list_id = None;
                         None
                     };
-                    let text = display_block_text(block);
-                    if block_has_marks(block) {
-                        features.insert("inline-marks".to_owned());
-                    }
-                    if block_type.eq_ignore_ascii_case("Figure") {
-                        features.insert("flow-figure".to_owned());
-                    }
-                    if block_type.eq_ignore_ascii_case("DesignedPage") {
-                        features.insert("designed-page".to_owned());
-                    }
-                    features.insert(format!(
-                        "semantic-block-{}",
-                        block_type.to_ascii_lowercase()
-                    ));
+                    record_block_features(block, &block_type, &mut features);
                     if block_type.eq_ignore_ascii_case("DesignedPage") {
                         let composition_id = designed_page_id(block, request.protocol_version);
                         let composition = numbered_pages.get(&block_id).or_else(|| find_designed_page(
@@ -3131,53 +3135,43 @@ fn paginate_once(
                         previous_space_after = spacing_after;
                         continue;
                     }
-                    let style = block_style(document, block, trim);
-                    if style.page_break_before
-                        && pages.last().is_some_and(|page| {
-                            page.kind == PageKind::Body && !page.lines.is_empty()
-                        })
-                    {
-                        // page break reset collapsed gap
-                        previous_space_after = 0.0;
-                    }
-                    let gap_before = previous_space_after;
-                    let first_page = {
+                    check_layout_cancellation(job_root)?;
+                    let place = |pages: &mut FlowPages| {
+                        let style = block_style(document, block, trim);
+                        let gap = paragraph_gap(pages, &style, previous_space_after);
+                        let text = display_block_text(block);
                         let language = block.get("language").and_then(Value::as_str);
-                        if block_type.eq_ignore_ascii_case("ListItem") {
+                        let first = if block_type.eq_ignore_ascii_case("ListItem") {
                             let content_runs = block_runs(document, block, &style);
                             append_list_item_with_gap(
-                                &mut pages,
+                                pages,
                                 &list_marker(block),
                                 &text,
                                 &content_runs,
                                 trim,
                                 &style,
                                 language,
-                                gap_before,
+                                gap,
                             )
                         } else {
-                            check_layout_cancellation(job_root)?;
-                            let place = |pages: &mut FlowPages| {
-                                let runs = display_block_runs(document, block, &style, &text);
-                                append_styled_runs_with_gap(
-                                    pages, &text, &runs, trim, &style, language, gap_before,
-                                )
-                            };
-                            #[cfg(not(target_arch = "wasm32"))]
-                            let first = place(&mut pages);
-                            #[cfg(target_arch = "wasm32")]
-                            let first = interactive::place_prose(
-                                &mut pages,
-                                chapter_ordinal,
-                                block,
-                                trim,
-                                &style,
-                                gap_before,
-                                place,
-                            );
-                            first
-                        }
+                            let runs = display_block_runs(document, block, &style, &text);
+                            append_styled_runs_with_gap(
+                                pages, &text, &runs, trim, &style, language, gap,
+                            )
+                        };
+                        (first, style)
                     };
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let (first_page, style) = place(&mut pages);
+                    #[cfg(target_arch = "wasm32")]
+                    let (first_page, style) = interactive::place_prose(
+                        &mut pages,
+                        chapter_ordinal,
+                        block,
+                        trim,
+                        previous_space_after,
+                        place,
+                    );
                     if block_type.eq_ignore_ascii_case("blockquote") || is_blockquote_role(block) {
                         let defaults = &typography::defaults().blockquote;
                         set_line_color_since(
@@ -3209,6 +3203,17 @@ fn paginate_once(
                             page_number: first_page.max(chapter_start),
                         });
                     }
+                }
+                #[cfg(target_arch = "wasm32")]
+                if plain && include_chapter_heading {
+                    interactive::remember(
+                        chapter_ordinal,
+                        source,
+                        &pages,
+                        chapter_page_index,
+                        &page_map[map_start..],
+                        semantic_order,
+                    );
                 }
                 pages.footnotes.extend(
                     numbered_notes
@@ -3694,6 +3699,9 @@ fn add_overlay_caption_background(
     page.paint_order.push(LayoutPaint::Shape(shape_index));
 }
 
+// Each block reserves a contiguous range for its internal reading order.
+const BLOCK_ORDER_STRIDE: i32 = 1_000;
+
 fn assign_semantic_order_since(
     pages: &mut [LayoutPage],
     snapshot: &[(usize, usize)],
@@ -3707,8 +3715,11 @@ fn assign_semantic_order_since(
         let (line_start, image_start) = snapshot.get(page_index).copied().unwrap_or_default();
         let has_new_image = image_start < page.images.len();
         for line in page.lines.iter_mut().skip(line_start) {
-            let local_order = line.reading_order.unwrap_or_default().clamp(0, 999);
-            line.reading_order = Some(block_order * 1_000 + local_order);
+            let local_order = line
+                .reading_order
+                .unwrap_or_default()
+                .clamp(0, BLOCK_ORDER_STRIDE - 1);
+            line.reading_order = Some(block_order * BLOCK_ORDER_STRIDE + local_order);
             if line.semantic_id.is_none() {
                 if line.semantic_role == LayoutSemanticRole::Caption && has_new_image {
                     line.semantic_id = Some(format!("{semantic_id}:caption"));
@@ -3727,8 +3738,11 @@ fn assign_semantic_order_since(
             }
         }
         for image in page.images.iter_mut().skip(image_start) {
-            let local_order = image.reading_order.unwrap_or_default().clamp(0, 999);
-            image.reading_order = Some(block_order * 1_000 + local_order);
+            let local_order = image
+                .reading_order
+                .unwrap_or_default()
+                .clamp(0, BLOCK_ORDER_STRIDE - 1);
+            image.reading_order = Some(block_order * BLOCK_ORDER_STRIDE + local_order);
             image
                 .semantic_id
                 .get_or_insert_with(|| semantic_id.to_owned());
@@ -5751,7 +5765,10 @@ fn build_toc_pages(
     body_start_page: usize,
     trim: &crate::model::Trim,
 ) -> Result<(Vec<LayoutPage>, bool), Diagnostic> {
-    build_toc_pages_with_limit(entries, body_start_page, trim, 8)
+    let compose = || build_toc_pages_with_limit(entries, body_start_page, trim, 8);
+    #[cfg(target_arch = "wasm32")]
+    let compose = || interactive::contents(entries, body_start_page, compose);
+    compose()
 }
 
 fn build_toc_pages_with_limit(
@@ -7718,6 +7735,19 @@ fn append_blockquote_decorations(
     }
 }
 
+// A page break resets the collapsed gap with the preceding paragraph.
+fn paragraph_gap(pages: &FlowPages, style: &BlockStyle, previous: f32) -> f32 {
+    if style.page_break_before
+        && pages
+            .last()
+            .is_some_and(|page| page.kind == PageKind::Body && !page.lines.is_empty())
+    {
+        0.0
+    } else {
+        previous
+    }
+}
+
 fn block_style(document: &Value, block: &Value, trim: &crate::model::Trim) -> BlockStyle {
     let block_type = string(block, "type");
     let style_role = string(block, "styleRole");
@@ -8196,6 +8226,22 @@ fn display_block_runs(
             .collect(),
         _ => block_runs(document, block, style),
     }
+}
+
+fn record_block_features(block: &Value, block_type: &str, features: &mut BTreeSet<String>) {
+    if block_has_marks(block) {
+        features.insert("inline-marks".to_owned());
+    }
+    if block_type.eq_ignore_ascii_case("Figure") {
+        features.insert("flow-figure".to_owned());
+    }
+    if block_type.eq_ignore_ascii_case("DesignedPage") {
+        features.insert("designed-page".to_owned());
+    }
+    features.insert(format!(
+        "semantic-block-{}",
+        block_type.to_ascii_lowercase()
+    ));
 }
 
 fn block_has_marks(block: &Value) -> bool {

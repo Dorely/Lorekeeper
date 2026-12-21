@@ -37,8 +37,10 @@ and that full-bleed art covers the physical sheet.
 [Worker conformance](compare-worker.mjs) compares the app adapter against
 fresh native composition for leading blanks, initial text in an empty chapter,
 mark changes, wrapping, paragraph sizing, edits at opposite ends of a
-multi-page paragraph and undoing edits. The comparison checks resolved
-chapter pages, image matrices and offsets on both binding sides.
+multi-page paragraph and undoing edits. It also shifts surrounding chapters
+and reopens a shorter book in the same worker. The comparison checks
+page counts, resolved chapter pages, image matrices and offsets on both
+binding sides.
 It accumulates the worker's outlines per book, rejects
 duplicates and checks every referenced glyph against a fresh native
 snapshot. Both commands use only synthetic data.

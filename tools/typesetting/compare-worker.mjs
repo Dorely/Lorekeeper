@@ -138,6 +138,39 @@ export function compareWorker(job, root, resolve) {
             assert.equal(result.number, focusEnd ? result.last : result.first);
             compare(result);
         }
+
+        // The same worker can open another book. Place an independent
+        // chapter on each side, change the page count, then restore it.
+        // Reopening with a shorter first chapter must also move the editor.
+        const chapters = job.document.sections[0].chapters;
+        function prose(id, title) {
+            return {
+                id,
+                title,
+                includeHeading: true,
+                synopsis: "At sea.",
+                blocks: [{ ...draft, id: id + "-body", content: [italic, text(middle)] }],
+            };
+        }
+        chapters.unshift(prose("before", "Departure"));
+        chapters.push(prose("after", "Homecoming"));
+        const opened = open();
+        compare(opened);
+        const inserted = { ...draft, id: "added", content: [text(middle)] };
+        for (const change of [
+            { start: 0, remove: 0, blocks: [inserted] },
+            { start: 0, remove: 1, blocks: [] },
+        ]) {
+            chapter.blocks.splice(change.start, change.remove, ...change.blocks);
+            const shifted = run({ change });
+            if (change.remove) assert.equal(shifted.count, opened.count);
+            else assert(shifted.count > opened.count);
+            compare(shifted);
+        }
+        chapters[0].blocks[0].content = [italic];
+        const reopened = open();
+        assert(reopened.first < opened.first);
+        compare(reopened);
     }
     console.log("Matched", compared, "chapter pages before, during and after reflow.");
 }

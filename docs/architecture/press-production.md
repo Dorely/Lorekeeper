@@ -88,17 +88,23 @@ saved book with the matching face data. Reopening Typeset recaptures other
 chapters and settings.
 
 The [interactive adapter](../../Lorekeeper.Press/src/renderer/interactive.rs)
-revisits the whole book, including earlier contents and running matter.
-Within one font and style context it can reuse the measured lines of an
-unchanged text block while reevaluating vertical gaps, note reservations,
-widows and orphans. Wrapped images require fresh measurement. A single
-body paragraph can retain its baseline positions across consecutive pages
+keeps the resolved style and measured lines for unchanged prose in
+one book, font and style context. It reevaluates vertical gaps, note
+reservations, widows and orphans. Wrapped images require fresh measurement.
+A single body paragraph can retain its baselines across consecutive pages
 of the current chapter. Its cached source ranges must cover the same lines,
 its presentation must be unchanged and the affected pages must be free of
 images and shapes. The compositor rewraps the paragraph and replaces its
 lines together only if their count, sizes and baseline offsets still match.
-Other changes repeat book placement, including page order, labels and
-destinations.
+Other changes rerun book placement. The edited chapter always participates.
+An unchanged chapter can supply complete pages when its visible heading
+starts a fresh page, its blocks are identified prose with text inlines,
+and it has no notes. Any footnote reservation in its new page range forces
+normal placement. Reused pages receive current flow IDs, page numbers and
+reading order before running heads, labels and destinations are applied.
+The worker retains up to two contents layouts, keyed by every chapter
+title and start page plus the first body page. Opening a book clears all
+reuse state, even if chapter or block IDs repeat.
 
 The worker cannot publish files. Export still requires a fresh,
 fenced native render. Closing the view drops the worker and all reuse state.

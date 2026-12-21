@@ -470,3 +470,43 @@ produced only 13 page updates for 184 inputs, with a 251 ms median and
 546 ms maximum. Those conditions were unsuitable for comparing interactive
 frame rates. The additional styling experiment was discarded. These
 measurements do not establish latency in Electron or on other machines.
+
+### Repeatable worker checks for edits spanning chapters
+
+On December 21, 2026, used Node 22.18.0 to call the Wasm adapter directly.
+The worker agreed with fresh native composition on all 153 chapter pages
+checked by [the conformance script](../../tools/typesetting/compare-worker.mjs).
+The added case inserts and removes a multi-page paragraph between two
+independent chapters, then opens a shorter book with the same IDs. A
+separate diagnostic build allowed reading pages outside the active chapter.
+All 607 interior page comparisons matched, including contents links, running
+matter and reading order. The shipped navigator still stays in its chapter.
+
+Redistributed the long synthetic paperback across 31 chapters and split
+much of its prose into shorter paragraphs, giving 3,249 blocks. Replayed
+95 changes per configuration with recto starts, ordinary flow, headings
+hidden, mixed heading visibility, a changed book and a later footnote.
+The previous and current workers agreed on all 887 responses across
+six opens, 570 edits and 311 page reads.
+
+For timings, warmed up with eight pairs of changes, then measured 40 pairs
+per operation including request encoding, composition and response decoding.
+Each split was at character 18 of the tenth paragraph and each join restored
+the original. The early split moved later chapters and changed the page
+count from 358 to 360. Repeated reversals can reuse both contents layouts.
+The middle split kept the page count unchanged. Times in milliseconds are
+upper median / p95 (sorted indices 20 and 38, counting from zero). They
+exclude drawing, input handling and storage.
+
+| Book and operation | Before | With reuse |
+|---|---:|---:|
+| 31 chapters, early split | 15.68 / 18.33 | 3.33 / 3.46 |
+| 31 chapters, early join | 15.36 / 18.00 | 2.78 / 3.16 |
+| 31 chapters, middle split | 15.87 / 21.07 | 3.52 / 4.68 |
+| 31 chapters, middle join | 15.85 / 20.50 | 3.45 / 4.42 |
+| Original 889-block chapter, split | 4.86 / 5.15 | 4.14 / 4.42 |
+| Original 889-block chapter, join | 4.24 / 4.58 | 3.51 / 3.77 |
+
+The smaller gain in the original chapter reflects the cost of placing
+the edited chapter itself. A new contents layout, a footnote reservation
+or chapters that share a page can also require more work.

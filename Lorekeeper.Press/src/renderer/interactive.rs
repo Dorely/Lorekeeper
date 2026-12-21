@@ -1,6 +1,7 @@
 //! One book per dedicated Web Worker. No filesystem, publication or inspection.
 use super::{
-    FlowPages, LayoutLine, LayoutTolerance, RenderRequest, hex_hash, paginate_with_cancellation,
+    Diagnostic, FlowPages, LayoutLine, LayoutTolerance, PageMapEntry, RenderRequest, hex_hash,
+    paginate_with_cancellation,
 };
 use press_engine::{
     flow::{BlockStyle, place_measured_paragraph},
@@ -10,7 +11,10 @@ use press_engine::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 thread_local! {
     static BUFFER: RefCell<Vec<u8>> = RefCell::default();
@@ -103,7 +107,7 @@ fn process(cmd: Command) -> Result<Sheet, String> {
         let loading = cmd.request.is_some();
         if let Some(request) = cmd.request {
             *slot = None;
-            PROSE.with_borrow_mut(|cache| cache.clear());
+            REUSE.set(Reuse::default());
             let bytes = SOURCES.take();
             if request.protocol_version != 15 || bytes.len() != request.fonts.len() {
                 return Err("The book and Press versions do not match.".into());
@@ -142,6 +146,9 @@ fn process(cmd: Command) -> Result<Sheet, String> {
                 .enumerate()
                 .find(|(_, c)| c["id"] == book.chapter_id)
                 .ok_or("This chapter is outside the current book.")?;
+            if loading {
+                REUSE.with_borrow_mut(|cache| cache.editing = chapter_index + 1);
+            }
             let blocks = chapter["blocks"]
                 .as_array_mut()
                 .ok_or("Missing chapter text.")?;
@@ -170,8 +177,12 @@ fn process(cmd: Command) -> Result<Sheet, String> {
                     }
                 }
             }
-            PROSE.with_borrow_mut(|cache| {
-                for entry in cache.values_mut() {
+            REUSE.with_borrow_mut(|cache| {
+                for entry in cache
+                    .prose
+                    .values_mut()
+                    .flat_map(|chapter| chapter.values_mut())
+                {
                     entry.used = false;
                 }
             });
@@ -188,7 +199,11 @@ fn process(cmd: Command) -> Result<Sheet, String> {
                     .map(|d| d.message.into_string())
                     .unwrap_or_else(|| "Press could not place this text.".into())
             })?;
-            PROSE.with_borrow_mut(|cache| cache.retain(|_, entry| entry.used));
+            REUSE.with_borrow_mut(|cache| {
+                for chapter in cache.prose.values_mut() {
+                    chapter.retain(|_, entry| entry.used);
+                }
+            });
             if layout.pages.is_empty() || !layout.toc_converged {
                 return Err("No stable pages yet. Continue editing in Manuscript.".into());
             }
@@ -240,11 +255,15 @@ impl Book {
         {
             return false;
         }
-        PROSE.with_borrow_mut(|cache| {
+        REUSE.with_borrow_mut(|cache| {
             let Some(id) = block["id"].as_str() else {
                 return false;
             };
-            let Some(entry) = cache.get_mut(&(chapter, id.to_owned())) else {
+            let Some(entry) = cache
+                .prose
+                .get_mut(&chapter)
+                .and_then(|entries| entries.get_mut(id))
+            else {
                 return false;
             };
             if ["type", "styleRole", "language", "paragraphPresentation"]
@@ -312,6 +331,7 @@ impl Book {
             );
             // A wrap can force repagination. Let it reuse the new lines.
             entry.block = block;
+            entry.style = style;
             entry.lines = measured
                 .pages
                 .into_iter()
@@ -395,15 +415,41 @@ impl Book {
     }
 }
 
-// One worker owns an immutable stylesheet, font scope and trim. Cache just
-// the measured lines, before semantic ordering, footnotes, headers and labels.
-// A vertical shift can then repaginate without reshaping subsequent text.
+// A worker opens one immutable book and accepts splices in one chapter only.
+// Keep independent, unedited chapters before running heads, folios, contents
+// expansion and physical sheet offsets. Those still belong to the book pass.
 thread_local! {
-    static PROSE: RefCell<BTreeMap<(usize, String), Measurement>> = const { RefCell::new(BTreeMap::new()) };
+    static REUSE: RefCell<Reuse> = RefCell::default();
 }
 
+#[derive(Default)]
+struct Reuse {
+    editing: usize,
+    prose: BTreeMap<usize, BTreeMap<String, Measurement>>,
+    chapters: BTreeMap<usize, FixedChapter>,
+    contents: Vec<Contents>,
+}
+
+struct FixedChapter {
+    pages: Vec<LayoutPage>,
+    entries: Vec<PageMapEntry>,
+    features: BTreeSet<String>,
+    first_page: usize,
+    previous_order: i32,
+}
+
+struct Contents {
+    entries: Vec<(String, usize)>,
+    body_start: usize,
+    pages: Vec<LayoutPage>,
+}
+
+// One worker owns an immutable stylesheet, font scope and trim. Cache the
+// resolved style and measured lines before semantic ordering, footnotes,
+// headers and labels. A vertical shift needs placement but no new shaping.
 struct Measurement {
     block: Value,
+    style: BlockStyle,
     lines: Vec<LayoutLine>,
     used: bool,
 }
@@ -413,10 +459,9 @@ pub(super) fn place_prose(
     chapter: usize,
     block: &Value,
     trim: &PageGeometry,
-    style: &BlockStyle,
-    gap: f32,
-    place: impl FnOnce(&mut FlowPages) -> usize,
-) -> usize {
+    previous_space_after: f32,
+    place: impl FnOnce(&mut FlowPages) -> (usize, BlockStyle),
+) -> (usize, BlockStyle) {
     let Some(id) = block["id"].as_str() else {
         return place(pages);
     };
@@ -425,31 +470,146 @@ pub(super) fn place_prose(
     if pages.last().is_some_and(|page| !page.images.is_empty()) || !super::is_prose(block) {
         return place(pages);
     }
-    PROSE.with_borrow_mut(|cache| {
-        let key = (chapter, id.to_owned());
-        if let Some(entry) = cache.get_mut(&key)
+    REUSE.with_borrow_mut(|cache| {
+        let entries = cache.prose.entry(chapter).or_default();
+        if let Some(entry) = entries.get_mut(id)
             && entry.block == *block
         {
             entry.used = true;
-            return place_measured_paragraph(pages, trim, style, gap, &entry.lines);
+            let gap = super::paragraph_gap(pages, &entry.style, previous_space_after);
+            let first = place_measured_paragraph(pages, trim, &entry.style, gap, &entry.lines);
+            return (first, entry.style.clone());
         }
         let count = pages.len();
         let old_lines = pages.last().map_or(0, |page| page.lines.len());
-        let first = place(pages);
+        let (first, style) = place(pages);
         let lines = pages[count.saturating_sub(1)..]
             .iter()
             .flat_map(|page| &page.lines)
             .skip(old_lines)
             .cloned()
             .collect();
-        cache.insert(
-            key,
+        entries.insert(
+            id.to_owned(),
             Measurement {
                 block: block.clone(),
+                style: style.clone(),
                 lines,
                 used: true,
             },
         );
-        first
+        (first, style)
+    })
+}
+
+pub(super) fn remember(
+    ordinal: usize,
+    source: &[Value],
+    pages: &FlowPages,
+    start: usize,
+    map: &[PageMapEntry],
+    order: i32,
+) {
+    REUSE.with_borrow_mut(|cache| {
+        if cache.editing == ordinal
+            || cache.chapters.contains_key(&ordinal)
+            || !pages.plan.heights.is_empty()
+            || map.len() != source.len()
+        {
+            return;
+        }
+        let mut features = BTreeSet::new();
+        for block in source {
+            super::record_block_features(
+                block,
+                block["type"].as_str().unwrap_or_default(),
+                &mut features,
+            );
+        }
+        // Keep a single copy of these lines. Individual measurements are
+        // useful only for chapters which might need to be placed again.
+        cache.prose.remove(&ordinal);
+        cache.chapters.insert(
+            ordinal,
+            FixedChapter {
+                pages: pages[start..].to_vec(),
+                entries: map.to_vec(),
+                features,
+                first_page: start + 1,
+                previous_order: order - source.len() as i32,
+            },
+        );
+    });
+}
+
+// Only prose with a chapter heading starts on a known fresh leaf and
+// has one map entry per block. Never replay across footnote reservations.
+pub(super) fn replay(
+    ordinal: usize,
+    pages: &mut FlowPages,
+    map: &mut Vec<PageMapEntry>,
+    order: &mut i32,
+    features: &mut BTreeSet<String>,
+) -> bool {
+    REUSE.with_borrow(|cache| {
+        let Some(chapter) = cache.chapters.get(&ordinal) else {
+            return false;
+        };
+        let mut range = pages.next_flow_id..pages.next_flow_id + chapter.pages.len();
+        if !pages.plan.heights.is_empty() && range.any(|id| pages.plan.heights.contains_key(&id)) {
+            return false;
+        }
+        let first = pages.len() + 1;
+        let shift = (*order - chapter.previous_order) * super::BLOCK_ORDER_STRIDE;
+        for mut page in chapter.pages.iter().cloned() {
+            if shift != 0 {
+                for line in &mut page.lines {
+                    if let Some(value) = &mut line.reading_order {
+                        *value += shift;
+                    }
+                }
+            }
+            pages.push(page);
+        }
+        map.extend(chapter.entries.iter().cloned().map(|mut entry| {
+            entry.page_number = first + (entry.page_number - chapter.first_page);
+            entry
+        }));
+        *order += chapter.entries.len() as i32;
+        features.extend(chapter.features.iter().cloned());
+        true
+    })
+}
+
+pub(super) fn contents(
+    entries: &[(String, usize)],
+    body_start: usize,
+    compose: impl FnOnce() -> Result<(Vec<LayoutPage>, bool), Diagnostic>,
+) -> Result<(Vec<LayoutPage>, bool), Diagnostic> {
+    REUSE.with_borrow_mut(|cache| {
+        if let Some(index) = cache
+            .contents
+            .iter()
+            .position(|toc| toc.body_start == body_start && toc.entries == entries)
+        {
+            cache.contents.swap(0, index);
+            let toc = &cache.contents[0];
+            return Ok((toc.pages.clone(), true));
+        }
+        let (pages, converged) = compose()?;
+        if converged {
+            // Keep the current and previous configurations for edits
+            // that move the following chapters back and forth by a leaf.
+            cache.contents.truncate(1);
+            cache.contents.insert(
+                0,
+                Contents {
+                    entries: entries.to_vec(),
+                    body_start,
+                    pages: pages.clone(),
+                },
+            );
+        }
+        Ok((pages, converged))
     })
 }
